@@ -82,7 +82,7 @@
 
   <section>
     <h2>1. 메인 이미지</h2>
-    <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput" accept="image/*"></label>
+    <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp"></label>
     <img id="mainThumb" alt="">
     <div class="row" style="margin-top:6px">
       <button id="cropBtn" class="full" disabled>트리밍</button>
@@ -91,22 +91,22 @@
     <div class="hint" id="cropInfo">미리보기 영역에 끌어다 놓아도 돼요.</div>
   </section>
 
-  <section>
+  <section id="colorSection">
     <h2>1-1. 색 입히기용 이미지</h2>
     <div class="row">
-      <label class="btn" style="flex:1">이미지 선택<input type="file" id="colorInput" accept="image/*"></label>
+      <label class="btn" style="flex:1">이미지 선택<input type="file" id="colorInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp"></label>
       <button id="colorClear" style="flex:1" disabled>메인 이미지 사용</button>
     </div>
     <img id="colorThumb" alt="" style="width:100%;max-height:100px;object-fit:contain;background:#eee;border-radius:6px;margin-top:8px;display:none">
     <label class="check"><input type="checkbox" id="keepLum" checked> 명암은 메인 이미지 따르기</label>
-    <div class="hint" id="colorInfo">선택하지 않으면 메인 이미지 색으로 입혀요. 비율이 다르면 가운데 기준으로 맞춰요.</div>
+    <div class="hint" id="colorInfo">선택하지 않으면 메인 이미지 색으로 입혀요. 이 칸에 이미지를 끌어다 놓아도 돼요.</div>
   </section>
 
   <section>
     <h2>2. 작은 이미지 (타일)</h2>
     <div class="row">
       <label class="btn" style="flex:1">폴더 선택<input type="file" id="folderInput" webkitdirectory multiple></label>
-      <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" accept="image/*" multiple></label>
+      <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp" multiple></label>
     </div>
     <div class="row" style="margin-top:6px"><button id="clearTiles" class="full">타일 비우기</button></div>
     <div class="hint">폴더 선택은 타일을 그 폴더로 바꾸고, 파일 추가는 지금 타일에 더해요.</div>
@@ -709,8 +709,13 @@ async function setColorImg(file,{save=true}={}){
   $('colorInfo').textContent = has ? `색 입히기: 선택한 이미지 (${state.colorImg.width} × ${state.colorImg.height}) · 비율이 다르면 가운데 기준으로 맞춰요.` : '선택하지 않으면 메인 이미지 색으로 입혀요. 비율이 다르면 가운데 기준으로 맞춰요.';
   schedule();
 }
-$('colorInput').onchange=e=>{ if(e.target.files[0]) setColorImg(e.target.files[0]); e.target.value=''; };
+$('colorInput').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(f) setColorImg(f).catch(err=>alert('이미지를 읽지 못했어요: '+f.name)); };
 $('colorClear').onclick=()=>setColorImg(null);
+{ const cs=$('colorSection');
+  cs.addEventListener('dragover',e=>{e.preventDefault();e.stopPropagation();cs.style.outline='2px dashed #999';});
+  cs.addEventListener('dragleave',()=>cs.style.outline='');
+  cs.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cs.style.outline='';const f=[...e.dataTransfer.files].find(f=>f.type.startsWith('image/')||/\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(f.name));if(f)setColorImg(f);});
+}
 
 /* ---------- presets ---------- */
 const PRESET_KEY='photo-mosaic-presets';
