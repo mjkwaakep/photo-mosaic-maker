@@ -81,6 +81,7 @@
       <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" accept="image/*" multiple></label>
     </div>
     <div class="row" style="margin-top:6px"><button id="clearTiles" class="full">타일 비우기</button></div>
+    <div class="hint">폴더 선택은 타일을 그 폴더로 바꾸고, 파일 추가는 지금 타일에 더해요.</div>
     <div class="hint" id="tileInfo">타일 0개 · 타일이 없으면 색 박스로만 표시돼요.</div>
     <div class="thumbs" id="tileThumbs"></div>
   </section>
@@ -145,10 +146,14 @@
       <button id="render" class="full">미리보기 새로고침</button>
     </div>
     <div class="row" style="margin-top:6px">
+      <button id="resetDefaults" class="full">기본 이미지로 되돌리기</button>
+    </div>
+    <div class="row" style="margin-top:6px">
       <button id="exportPng" class="primary full" disabled>PNG 저장 (원본 크기)</button>
     </div>
     <label class="check"><input type="checkbox" id="zoom"> 미리보기 실제 크기로 보기</label>
     <div class="hint">미리보기는 빠르게 보이도록 줄여서 그리고, 저장할 때 설정한 크기 그대로 다시 그려요.</div>
+    <div class="hint">바꾼 메인 이미지·트리밍·타일·설정은 이 브라우저에 저장돼서 새로고침해도 그대로예요.</div>
   </section>
 </aside>
 
@@ -191,6 +196,7 @@
   </div>
 </div>
 
+<script src="defaults/defaults.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const TILE_RES = 128;           // stored tile thumbnail size
@@ -215,17 +221,32 @@ async function loadBitmap(file){
 }
 
 /* ---------- main image ---------- */
-async function setMain(file){
+async function setMain(file, opts={}){
   status('메인 이미지 불러오는 중…');
   const bmp = await loadBitmap(file);
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d').drawImage(bmp,0,0);
-  state.orig = c; state.crop = null;
+  state.orig = c; state.crop = opts.crop || null;
   $('cropBtn').disabled=false;
+  if(opts.save!==false){ await dbSet('main',file); await dbSet('crop',null); }
   applyMain();
   status('');
 }
+
+/* ---------- persistence (IndexedDB for images, localStorage for settings) ---------- */
+let _db=null;
+function db(){
+  if(_db) return _db;
+  _db=new Promise((res,rej)=>{ const r=indexedDB.open('photo-mosaic',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
+  return _db;
+}
+async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
+async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
+const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','tint','detail','gap','pixelOnly'];
+function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
+function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
+const dataUrlToBlob=async u=>(await fetch(u)).blob();
 function applyMain(){
   const o=state.orig, cr=state.crop;
   if(!cr){ state.main=o; }
@@ -277,12 +298,13 @@ function openCrop(){
   drawCropRect();
 }
 $('cropBtn').onclick=openCrop;
-$('cropReset').onclick=()=>{ state.crop=null; applyMain(); };
+$('cropReset').onclick=()=>{ state.crop=null; dbSet('crop',null); applyMain(); };
 $('cropCancel').onclick=()=>$('cropModal').classList.remove('open');
 $('cropApply').onclick=()=>{
   const o=state.orig, r=crop.r;
   const full = r.x<0.5 && r.y<0.5 && Math.abs(r.w-o.width)<1 && Math.abs(r.h-o.height)<1;
   state.crop = full ? null : {...r};
+  dbSet('crop',state.crop);
   $('cropModal').classList.remove('open'); applyMain();
 };
 $('cropAll').onclick=()=>{ const o=state.orig; crop.r={x:0,y:0,w:o.width,h:o.height}; fitRatio(); drawCropRect(); };
@@ -318,7 +340,7 @@ $('cropRect').addEventListener('pointerdown',e=>{
   const up=()=>{ removeEventListener('pointermove',move); removeEventListener('pointerup',up); };
   addEventListener('pointermove',move); addEventListener('pointerup',up);
 });
-$('mainInput').onchange = e => e.target.files[0] && setMain(e.target.files[0]);
+$('mainInput').onchange = e => { if(e.target.files[0]) setMain(e.target.files[0]); e.target.value=''; };
 const mainEl=$('main');
 mainEl.addEventListener('dragover',e=>{e.preventDefault();mainEl.classList.add('drag');});
 mainEl.addEventListener('dragleave',()=>mainEl.classList.remove('drag'));
@@ -336,24 +358,42 @@ function makeTile(src){
   const n=d.length/4;
   return {canvas:c, data:d, avg:[r/n,g/n,b/n]};
 }
-async function addTiles(files){
+// shrink a picked image to a 256px centre square (JPEG) so hundreds of tiles stay light to keep between visits
+async function toTileBlob(src){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const w=src.width,h=src.height,s=Math.min(w,h), x=c.getContext('2d');
+  x.imageSmoothingQuality='high'; x.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,256,256);
+  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+}
+async function addTiles(files,{replace=false}={}){
   files=[...files].filter(f=>/^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(f.name));
   files=files.filter(f=>!f.name.startsWith('._'));
+  if(!files.length){ alert('이미지 파일을 찾지 못했어요.'); return; }
+  const tiles=[], blobs=[];
   let done=0;
   for(const f of files){
-    try{ const b=await loadBitmap(f); state.tiles.push(makeTile(b)); if(b.close) b.close(); }catch(e){}
+    try{ const b=await loadBitmap(f); const blob=await toTileBlob(b); if(b.close) b.close();
+         const bb=await loadBitmap(blob); tiles.push(makeTile(bb)); blobs.push(blob); }catch(e){}
     done++; if(done%10===0) status(`타일 불러오는 중… ${done}/${files.length}`);
   }
+  if(replace){ state.tiles=tiles; state.tileBlobs=blobs; }
+  else { state.tiles=state.tiles.concat(tiles); state.tileBlobs=(state.tileBlobs||[]).concat(blobs); }
+  await dbSet('tiles',state.tileBlobs);
   status(''); updateTileInfo(); schedule();
+}
+async function loadTileBlobs(blobs){
+  const tiles=[];
+  for(const b of blobs){ try{ const bb=await loadBitmap(b); tiles.push(makeTile(bb)); }catch(e){} }
+  state.tiles=tiles; state.tileBlobs=blobs;
 }
 function updateTileInfo(){
   $('tileInfo').textContent = `타일 ${state.tiles.length}개` + (state.tiles.length?'':' · 타일이 없으면 색 박스로만 표시돼요.');
   const box=$('tileThumbs'); box.innerHTML='';
   state.tiles.slice(0,32).forEach(t=>{ const c=document.createElement('canvas'); c.width=c.height=48; c.getContext('2d').drawImage(t.canvas,0,0,48,48); box.appendChild(c); });
 }
-$('folderInput').onchange=e=>addTiles(e.target.files);
-$('filesInput').onchange=e=>addTiles(e.target.files);
-$('clearTiles').onclick=()=>{state.tiles=[];updateTileInfo();schedule();};
+$('folderInput').onchange=e=>{ addTiles(e.target.files,{replace:true}); e.target.value=''; };
+$('filesInput').onchange=e=>{ addTiles(e.target.files); e.target.value=''; };
+$('clearTiles').onclick=()=>{state.tiles=[];state.tileBlobs=[];dbSet('tiles',[]);updateTileInfo();schedule();};
 
 /* ---------- color quantization (no dither) ---------- */
 // weights per mode: selective favours perceptually important colours, perceptual weights by eye sensitivity
@@ -533,7 +573,7 @@ function updateStats(){
 }
 
 let timer=null;
-function schedule(){ clearTimeout(timer); updateStats(); timer=setTimeout(preview,180); }
+function schedule(){ clearTimeout(timer); updateStats(); saveSettings(); timer=setTimeout(preview,180); }
 function preview(){
   if(!state.main) return;
   const S=settings();
@@ -592,6 +632,32 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
   n.addEventListener('keydown',e=>{ if(e.key==='Enter'){ commit(); n.select(); } });
   n.addEventListener('focus',()=>n.select());
 });
+
+/* ---------- startup: last state, otherwise bundled defaults ---------- */
+async function loadDefaultMain(){
+  const D=window.MOSAIC_DEFAULTS; if(!D||!D.main) return;
+  await setMain(await dataUrlToBlob(D.main),{save:false});
+}
+async function loadDefaultTiles(){
+  const D=window.MOSAIC_DEFAULTS; if(!D||!D.tiles) return;
+  status('기본 타일 불러오는 중…');
+  const blobs=[]; for(const t of D.tiles) blobs.push(await dataUrlToBlob(t.src));
+  await loadTileBlobs(blobs);  // not saved; "파일 추가" adds onto these and saves the result
+}
+$('resetDefaults').onclick=async()=>{
+  if(!confirm('메인 이미지와 타일을 기본 이미지로 되돌릴까요? (설정값은 그대로예요)')) return;
+  await dbSet('main',null); await dbSet('crop',null); await dbSet('tiles',null);
+  await loadDefaultMain(); await loadDefaultTiles(); status(''); updateTileInfo(); schedule();
+};
+(async function init(){
+  loadSettings();
+  $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
+  syncNums();
+  const savedMain=await dbGet('main'), savedCrop=await dbGet('crop'), savedTiles=await dbGet('tiles');
+  if(savedMain) await setMain(savedMain,{save:false,crop:savedCrop||null}); else await loadDefaultMain();
+  if(Array.isArray(savedTiles)){ status('타일 불러오는 중…'); await loadTileBlobs(savedTiles); } else await loadDefaultTiles();
+  status(''); updateTileInfo(); schedule();
+})();
 
 // hooks for testing
 window.__mosaic={state,makeTile,schedule,settings,applyMain,openCrop,crop};
