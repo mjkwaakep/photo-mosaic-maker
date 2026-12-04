@@ -130,6 +130,11 @@
       <div class="row"><input type="range" id="spread" min="1" max="50" value="8"><span class="val" id="spreadVal">8%</span></div>
       <div class="hint">낮을수록 밝기에 딱 맞는 사진만, 높을수록 비슷한 밝기 안에서 더 다양하게 섞여요.</div>
     </div>
+    <label>밝기 보정 강도</label>
+    <div class="row"><input type="range" id="bright" min="0" max="100" value="70"><span class="val">70%</span></div>
+    <label>명암 강조</label>
+    <div class="row"><input type="range" id="push" min="0" max="100" value="30"><span class="val">30%</span></div>
+    <div class="hint">밝은 칸에 들어간 사진은 더 밝게, 어두운 칸 사진은 더 어둡게 보정해요. 명암 강조를 올리면 그 차이가 더 커져요.</div>
     <label>색 입히기 강도</label>
     <div class="row"><input type="range" id="tint" min="0" max="100" value="85"><span class="val" id="tintVal">85%</span></div>
     <label>원본 디테일 유지</label>
@@ -243,7 +248,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','tint','detail','gap','pixelOnly'];
+const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
@@ -447,7 +452,7 @@ function settings(){
   return {
     dpi,W,cell,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
-    place:$('placeMode').value, spread:+$('spread').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
+    place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, pixelOnly:$('pixelOnly').checked,
   };
 }
@@ -543,12 +548,23 @@ function render(S,scale,target){
       const t=state.tiles[tileIdx[i]], s=Math.max(w,h), td=tileAt(tileIdx[i],s);
       // colour match: shift tile mean to target (keeps detail) then blend toward flat colour
       const a=S.tint, keep=S.detail;
-      const sh=[c[0]-t.avg[0],c[1]-t.avg[1],c[2]-t.avg[2]];
+      // brightness correction: pull the photo's own brightness toward the cell's (darken with multiply, brighten with screen),
+      // after pushing the cell brightness away from mid-grey by "명암 강조" so lights get lighter and darks darker
+      const Lt=Math.max(1,Math.min(254,0.299*t.avg[0]+0.587*t.avg[1]+0.114*t.avg[2]));
+      const Lc=0.299*c[0]+0.587*c[1]+0.114*c[2];
+      const T=Math.max(0,Math.min(255,128+(Lc-128)*(1+S.push)));
+      const lut=new Float32Array(256);
+      for(let v=0;v<256;v++){
+        const adj = T<Lt ? v*(T/Lt) : 255-(255-v)*(255-T)/(255-Lt);
+        lut[v]=v+S.bright*(adj-v);
+      }
+      const av=[lut[Math.round(t.avg[0])],lut[Math.round(t.avg[1])],lut[Math.round(t.avg[2])]];
+      const sh=[c[0]-av[0],c[1]-av[1],c[2]-av[2]];
       for(let y=0;y<h;y++){
         let p=((y0+y)*W+x0)*4, q=(y*s)*4;
         for(let x=0;x<w;x++,p+=4,q+=4){
           for(let k=0;k<3;k++){
-            const orig=td[q+k];
+            const orig=lut[td[q+k]];
             const shifted=orig+sh[k];                          // detail kept, mean matched
             const matched=shifted*keep + c[k]*(1-keep);        // less detail → flatter colour
             let v=orig*(1-a)+matched*a;
@@ -605,7 +621,7 @@ $('exportPng').onclick=()=>{
   },30);
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','tint','detail','gap','pixelOnly'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
     syncNums();
