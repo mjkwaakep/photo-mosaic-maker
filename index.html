@@ -82,7 +82,7 @@
 
   <section>
     <h2>1. 메인 이미지</h2>
-    <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp"></label>
+    <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput"></label>
     <img id="mainThumb" alt="">
     <div class="row" style="margin-top:6px">
       <button id="cropBtn" class="full" disabled>트리밍</button>
@@ -94,7 +94,7 @@
   <section id="colorSection">
     <h2>1-1. 색 입히기용 이미지</h2>
     <div class="row">
-      <label class="btn" style="flex:1">이미지 선택<input type="file" id="colorInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp"></label>
+      <label class="btn" style="flex:1">이미지 선택<input type="file" id="colorInput"></label>
       <button id="colorClear" style="flex:1" disabled>메인 이미지 사용</button>
     </div>
     <img id="colorThumb" alt="" style="width:100%;max-height:100px;object-fit:contain;background:#eee;border-radius:6px;margin-top:8px;display:none">
@@ -106,7 +106,7 @@
     <h2>2. 작은 이미지 (타일)</h2>
     <div class="row">
       <label class="btn" style="flex:1">폴더 선택<input type="file" id="folderInput" webkitdirectory multiple></label>
-      <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" accept="image/*,.png,.PNG,.jpg,.jpeg,.JPG,.JPEG,.webp,.gif,.bmp,.tif,.tiff,image/png,image/jpeg,image/webp" multiple></label>
+      <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" multiple></label>
     </div>
     <div class="row" style="margin-top:6px"><button id="clearTiles" class="full">타일 비우기</button></div>
     <div class="hint">폴더 선택은 타일을 그 폴더로 바꾸고, 파일 추가는 지금 타일에 더해요.</div>
@@ -375,11 +375,11 @@ $('cropRect').addEventListener('pointerdown',e=>{
   const up=()=>{ removeEventListener('pointermove',move); removeEventListener('pointerup',up); };
   addEventListener('pointermove',move); addEventListener('pointerup',up);
 });
-$('mainInput').onchange = e => { if(e.target.files[0]) setMain(e.target.files[0]); e.target.value=''; };
+$('mainInput').onchange = e => { const f=e.target.files[0]; e.target.value=''; if(f) setMain(f).catch(()=>{ status(''); alert('이미지로 읽을 수 없는 파일이에요: '+f.name); }); };
 const mainEl=$('main');
 mainEl.addEventListener('dragover',e=>{e.preventDefault();mainEl.classList.add('drag');});
 mainEl.addEventListener('dragleave',()=>mainEl.classList.remove('drag'));
-mainEl.addEventListener('drop',e=>{e.preventDefault();mainEl.classList.remove('drag');const f=[...e.dataTransfer.files].find(f=>f.type.startsWith('image/'));if(f)setMain(f);});
+mainEl.addEventListener('drop',e=>{e.preventDefault();mainEl.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)setMain(f).catch(()=>alert('이미지로 읽을 수 없는 파일이에요: '+f.name));});
 
 /* ---------- tiles ---------- */
 function makeTile(src){
@@ -402,8 +402,8 @@ async function toTileBlob(src){
   return await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
 }
 async function addTiles(files,{replace=false}={}){
-  files=[...files].filter(f=>/^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(f.name));
-  files=files.filter(f=>!f.name.startsWith('._'));
+  // decide by trying to decode, not by extension (files without ".png" etc. still work)
+  files=[...files].filter(f=>!f.name.startsWith('._') && f.name!=='.DS_Store' && !/\.(csv|txt|json|pdf|psd|ai|indd|zip|md|html?|js|css|mp4|mov)$/i.test(f.name));
   if(!files.length){ alert('이미지 파일을 찾지 못했어요.'); return; }
   const tiles=[], blobs=[];
   let done=0;
@@ -412,6 +412,7 @@ async function addTiles(files,{replace=false}={}){
          const bb=await loadBitmap(blob); tiles.push(makeTile(bb)); blobs.push(blob); }catch(e){}
     done++; if(done%10===0) status(`타일 불러오는 중… ${done}/${files.length}`);
   }
+  if(!tiles.length){ status(''); alert('이미지로 읽을 수 있는 파일이 없었어요.'); return; }
   if(replace){ state.tiles=tiles; state.tileBlobs=blobs; }
   else { state.tiles=state.tiles.concat(tiles); state.tileBlobs=(state.tileBlobs||[]).concat(blobs); }
   await dbSet('tiles',state.tileBlobs);
@@ -714,7 +715,7 @@ $('colorClear').onclick=()=>setColorImg(null);
 { const cs=$('colorSection');
   cs.addEventListener('dragover',e=>{e.preventDefault();e.stopPropagation();cs.style.outline='2px dashed #999';});
   cs.addEventListener('dragleave',()=>cs.style.outline='');
-  cs.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cs.style.outline='';const f=[...e.dataTransfer.files].find(f=>f.type.startsWith('image/')||/\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(f.name));if(f)setColorImg(f);});
+  cs.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();cs.style.outline='';const f=e.dataTransfer.files[0];if(f)setColorImg(f).catch(()=>alert('이미지로 읽을 수 없는 파일이에요: '+f.name));});
 }
 
 /* ---------- presets ---------- */
