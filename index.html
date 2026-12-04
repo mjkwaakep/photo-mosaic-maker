@@ -18,6 +18,8 @@
   input[type=range]{width:100%}
   .row select{width:auto}
   .val{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+  .numwrap{display:inline-flex;align-items:center;gap:2px;flex:none}
+  input.num{width:58px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums}
   button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;cursor:pointer;color:var(--ink)}
   button:hover,.btn:hover{border-color:#bbb}
   button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
@@ -565,18 +567,31 @@ $('exportPng').onclick=()=>{
 
 ['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','tint','detail','gap','pixelOnly'].forEach(id=>{
   $(id).addEventListener('input',()=>{
-    $('spreadVal').textContent=$('spread').value+'%';
     $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
-    $('colorsVal').textContent=$('colors').value;
-    $('tintVal').textContent=$('tint').value+'%';
-    $('detailVal').textContent=$('detail').value+'%';
-    $('gapVal').textContent=$('gap').value;
+    syncNums();
     schedule();
   });
 });
 $('zoom').onchange=()=>{ $('stage').classList.toggle('zoom',$('zoom').checked); schedule(); };
 $('shuffle').onclick=()=>{ state.seed=(Math.random()*1e9)|0; schedule(); };
 $('render').onclick=preview;
+
+// number box next to every slider: drag the slider or click the box and type
+function syncNums(){ document.querySelectorAll('input[type=range]').forEach(r=>{ const n=r._num; if(n && document.activeElement!==n) n.value=r.value; }); }
+document.querySelectorAll('input[type=range]').forEach(r=>{
+  const span=r.parentElement.querySelector('.val');
+  const unit=span && /%$/.test(span.textContent)?'%':'';
+  const n=document.createElement('input');
+  n.type='number'; n.className='num'; n.min=r.min; n.max=r.max; n.step=r.step||1; n.value=r.value;
+  r._num=n;
+  const wrap=document.createElement('span'); wrap.className='numwrap'; wrap.appendChild(n);
+  if(unit){ const u=document.createElement('span'); u.textContent=unit; wrap.appendChild(u); }
+  if(span) span.replaceWith(wrap); else r.after(wrap);
+  const commit=()=>{ let v=parseFloat(n.value); if(isNaN(v)) { n.value=r.value; return; } v=Math.min(+r.max,Math.max(+r.min,Math.round(v))); n.value=v; if(r.value!=v){ r.value=v; r.dispatchEvent(new Event('input')); } };
+  n.addEventListener('change',commit);
+  n.addEventListener('keydown',e=>{ if(e.key==='Enter'){ commit(); n.select(); } });
+  n.addEventListener('focus',()=>n.select());
+});
 
 // hooks for testing
 window.__mosaic={state,makeTile,schedule,settings,applyMain,openCrop,crop};
