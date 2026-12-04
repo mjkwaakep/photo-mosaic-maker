@@ -89,6 +89,11 @@
       <button id="cropReset" class="full" disabled>트리밍 해제</button>
     </div>
     <div class="hint" id="cropInfo">미리보기 영역에 끌어다 놓아도 돼요.</div>
+    <label>메인 이미지 밝기</label>
+    <div class="row"><input type="range" id="mainBright" min="-100" max="100" value="0"><span class="val">0</span></div>
+    <label>메인 이미지 대비</label>
+    <div class="row"><input type="range" id="mainContrast" min="-100" max="100" value="0"><span class="val">0</span></div>
+    <div class="hint">조절한 결과를 기준으로 사진 배치·밝기 보정·색 입히기가 적용돼요. <a href="#" id="mainAdjReset">0으로 되돌리기</a></div>
   </section>
 
   <section id="colorSection">
@@ -279,18 +284,19 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
 function applyMain(){
   const o=state.orig, cr=state.crop;
-  if(!cr){ state.main=o; }
+  if(!cr){ state.mainBase=o; }
   else {
     const c=document.createElement('canvas'); c.width=Math.round(cr.w); c.height=Math.round(cr.h);
     c.getContext('2d').drawImage(o,cr.x,cr.y,cr.w,cr.h,0,0,c.width,c.height);
-    state.main=c;
+    state.mainBase=c;
   }
+  adjustMain(false);
   $('cropReset').disabled=!cr;
   $('cropInfo').textContent = cr ? `트리밍됨 · ${Math.round(cr.w)} × ${Math.round(cr.h)} px (원본 ${o.width} × ${o.height})` : `원본 ${o.width} × ${o.height} px`;
   $('mainThumb').src = state.main.toDataURL('image/jpeg',.7);
@@ -298,6 +304,25 @@ function applyMain(){
   $('empty').style.display='none';
   $('exportPng').disabled=false;
   schedule();
+}
+
+// brightness / contrast of the main image; everything downstream (placement, brightness correction, colour) uses the result
+function adjustMain(update=true){
+  const base=state.mainBase; if(!base) return;
+  const b=+$('mainBright').value/100, k=+$('mainContrast').value/100;
+  if(!b && !k){ state.main=base; }
+  else {
+    const lut=new Uint8ClampedArray(256);
+    const g = b>=0 ? 1/(1+b*1.5) : 1-b*1.5;            // gamma: keeps pure black and white, moves the midtones
+    const f = k>=0 ? 1+k*2 : 1+k;                       // contrast around mid-grey
+    for(let v=0;v<256;v++){ let x=255*Math.pow(v/255,g); x=(x-128)*f+128; lut[v]=x; }
+    const c=document.createElement('canvas'); c.width=base.width; c.height=base.height;
+    const x=c.getContext('2d'); x.drawImage(base,0,0);
+    const id=x.getImageData(0,0,c.width,c.height), d=id.data;
+    for(let i=0;i<d.length;i+=4){ d[i]=lut[d[i]]; d[i+1]=lut[d[i+1]]; d[i+2]=lut[d[i+2]]; }
+    x.putImageData(id,0,0); state.main=c;
+  }
+  if(update){ $('mainThumb').src=state.main.toDataURL('image/jpeg',.7); schedule(); }
 }
 
 /* ---------- crop ---------- */
@@ -704,6 +729,9 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
   n.addEventListener('focus',()=>n.select());
 });
 
+['mainBright','mainContrast'].forEach(id=>$(id).addEventListener('input',()=>{ syncNums(); adjustMain(); }));
+$('mainAdjReset').onclick=e=>{ e.preventDefault(); $('mainBright').value=0; $('mainContrast').value=0; syncNums(); adjustMain(); };
+
 /* ---------- colour image ---------- */
 async function setColorImg(file,{save=true}={}){
   if(!file){ state.colorImg=null; if(save) await dbSet('colorImg',null); }
@@ -736,7 +764,7 @@ function applySettings(o){
   SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; });
   if(o.seed) state.seed=o.seed;
   $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
-  syncNums(); schedule();
+  syncNums(); adjustMain();
 }
 function refreshPresetList(sel){
   const p=readPresets(), names=Object.keys(p).sort((a,b)=>a.localeCompare(b,'ko')), el=$('presetList');
