@@ -20,7 +20,7 @@
   .val{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
   .numwrap{display:inline-flex;align-items:center;gap:2px;flex:none}
   input.num{width:58px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums}
-  button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;cursor:pointer;color:var(--ink)}
+  button,.btn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;cursor:pointer;color:var(--ink)}
   button:hover,.btn:hover{border-color:#bbb}
   button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
   button:disabled{opacity:.4;cursor:default}
@@ -64,6 +64,23 @@
   <h1>포토 모자이크 메이커</h1>
 
   <section>
+    <h2>프리셋</h2>
+    <div class="row">
+      <select id="presetList" style="flex:1"><option value="">저장된 프리셋 없음</option></select>
+      <button id="presetLoad">불러오기</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="presetSave" class="full">현재 설정 저장</button>
+      <button id="presetDelete">삭제</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="presetExport" class="full">파일로 내보내기</button>
+      <label class="btn full">파일 가져오기<input type="file" id="presetImport" accept=".json,application/json"></label>
+    </div>
+    <div class="hint">크기·색상·타일 표현 설정을 이름 붙여 저장해요. 이미지는 저장하지 않아요.</div>
+  </section>
+
+  <section>
     <h2>1. 메인 이미지</h2>
     <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput" accept="image/*"></label>
     <img id="mainThumb" alt="">
@@ -72,6 +89,17 @@
       <button id="cropReset" class="full" disabled>트리밍 해제</button>
     </div>
     <div class="hint" id="cropInfo">미리보기 영역에 끌어다 놓아도 돼요.</div>
+  </section>
+
+  <section>
+    <h2>1-1. 색 입히기용 이미지</h2>
+    <div class="row">
+      <label class="btn" style="flex:1">이미지 선택<input type="file" id="colorInput" accept="image/*"></label>
+      <button id="colorClear" style="flex:1" disabled>메인 이미지 사용</button>
+    </div>
+    <img id="colorThumb" alt="" style="width:100%;max-height:100px;object-fit:contain;background:#eee;border-radius:6px;margin-top:8px;display:none">
+    <label class="check"><input type="checkbox" id="keepLum" checked> 명암은 메인 이미지 따르기</label>
+    <div class="hint" id="colorInfo">선택하지 않으면 메인 이미지 색으로 입혀요. 비율이 다르면 가운데 기준으로 맞춰요.</div>
   </section>
 
   <section>
@@ -248,7 +276,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly'];
+const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
@@ -453,29 +481,43 @@ function settings(){
     dpi,W,cell,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
-    gap:+$('gap').value, pixelOnly:$('pixelOnly').checked,
+    gap:+$('gap').value, keepLum:$('keepLum').checked, pixelOnly:$('pixelOnly').checked,
   };
 }
-function buildGrid(S){
-  const m=state.main;
-  const H=Math.round(S.W*m.height/m.width);
-  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell));
-  // average colour per cell by stepwise downscale
-  let src=m, w=m.width, h=m.height;
+// average colour of each grid cell; `img` is cover-fitted to the grid's aspect so a differently sized colour image still lines up
+function sampleGrid(img,cols,rows){
+  let sx=0,sy=0,sw=img.width,sh=img.height;
+  const R=cols/rows; if(sw/sh>R){ const nw=sh*R; sx=(sw-nw)/2; sw=nw; } else { const nh=sw/R; sy=(sh-nh)/2; sh=nh; }
+  let src=document.createElement('canvas'); src.width=Math.round(sw); src.height=Math.round(sh);
+  src.getContext('2d').drawImage(img,sx,sy,sw,sh,0,0,src.width,src.height);
+  let w=src.width, h=src.height;
   while(w/2>cols*2 && h/2>rows*2){ const c=document.createElement('canvas'); c.width=Math.round(w/2); c.height=Math.round(h/2); const x=c.getContext('2d'); x.imageSmoothingQuality='high'; x.drawImage(src,0,0,c.width,c.height); src=c; w=c.width; h=c.height; }
   const g=document.createElement('canvas'); g.width=cols; g.height=rows;
   const gx=g.getContext('2d',{willReadFrequently:true}); gx.imageSmoothingQuality='high'; gx.drawImage(src,0,0,cols,rows);
   const d=gx.getImageData(0,0,cols,rows).data;
   const colors=new Float32Array(cols*rows*3);
   for(let i=0;i<cols*rows;i++){colors[i*3]=d[i*4];colors[i*3+1]=d[i*4+1];colors[i*3+2]=d[i*4+2];}
-  let cellColors=[], pal=null;
-  if(S.quantOn){
-    const q=quantize(colors,S.colors,S.quantMode); pal=q.pal;
-    for(let i=0;i<cols*rows;i++) cellColors.push(pal[q.assign[i]]);
-  } else {
-    for(let i=0;i<cols*rows;i++) cellColors.push([colors[i*3],colors[i*3+1],colors[i*3+2]]);
+  return colors;
+}
+function toCells(colors,n,S){
+  const cells=[]; let pal=null;
+  if(S.quantOn){ const q=quantize(colors,S.colors,S.quantMode); pal=q.pal; for(let i=0;i<n;i++) cells.push(pal[q.assign[i]]); }
+  else for(let i=0;i<n;i++) cells.push([colors[i*3],colors[i*3+1],colors[i*3+2]]);
+  return {cells,pal};
+}
+function buildGrid(S){
+  const m=state.main;
+  const H=Math.round(S.W*m.height/m.width);
+  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell)), n=cols*rows;
+  const main=toCells(sampleGrid(m,cols,rows),n,S);          // brightness / placement
+  if(!state.colorImg) return {cols,rows,cellColors:main.cells,tintColors:main.cells,pal:main.pal};
+  const col=toCells(sampleGrid(state.colorImg,cols,rows),n,S); // colour to tint with
+  let tint=col.cells;
+  if(S.keepLum){ // keep the main image's light and shade, take only the hue/saturation from the colour image
+    const L=c=>0.299*c[0]+0.587*c[1]+0.114*c[2];
+    tint=tint.map((c,i)=>{ const dl=L(main.cells[i])-L(c); return c.map(v=>Math.max(0,Math.min(255,v+dl))); });
   }
-  return {cols,rows,cellColors,pal};
+  return {cols,rows,cellColors:main.cells,tintColors:tint,pal:col.pal};
 }
 function assignTiles(grid,S){
   const T=state.tiles, n=grid.cols*grid.rows, out=new Int32Array(n);
@@ -508,7 +550,7 @@ function assignTiles(grid,S){
   } else {
     const K=Math.min(T.length,6);
     for(let i=0;i<n;i++){
-      const c=grid.cellColors[i];
+      const c=grid.tintColors[i];
       const ds=T.map((t,j)=>[(t.avg[0]-c[0])**2+(t.avg[1]-c[1])**2+(t.avg[2]-c[2])**2,j]).sort((a,b)=>a[0]-b[0]).slice(0,K);
       const left=i%grid.cols?out[i-1]:-1, up=i>=grid.cols?out[i-grid.cols]:-1;
       const cand=ds.filter(x=>x[1]!==left&&x[1]!==up); const pool=cand.length?cand:ds;
@@ -539,10 +581,10 @@ function render(S,scale,target){
     const y0=Math.round(gy*cellF), y1=Math.round((gy+1)*cellF)-gap;
     for(let gx=0;gx<cols;gx++){
       const x0=Math.round(gx*cellF), x1=Math.round((gx+1)*cellF)-gap;
-      const i=gy*cols+gx, c=cellColors[i];
+      const i=gy*cols+gx, c=cellColors[i], tc=grid.tintColors[i];
       const w=x1-x0, h=y1-y0; if(w<=0||h<=0) continue;
       if(!useTiles){
-        for(let y=y0;y<y1;y++){ let p=(y*W+x0)*4; for(let x=x0;x<x1;x++,p+=4){out[p]=c[0];out[p+1]=c[1];out[p+2]=c[2];out[p+3]=255;} }
+        for(let y=y0;y<y1;y++){ let p=(y*W+x0)*4; for(let x=x0;x<x1;x++,p+=4){out[p]=tc[0];out[p+1]=tc[1];out[p+2]=tc[2];out[p+3]=255;} }
         continue;
       }
       const t=state.tiles[tileIdx[i]], s=Math.max(w,h), td=tileAt(tileIdx[i],s);
@@ -559,14 +601,14 @@ function render(S,scale,target){
         lut[v]=v+S.bright*(adj-v);
       }
       const av=[lut[Math.round(t.avg[0])],lut[Math.round(t.avg[1])],lut[Math.round(t.avg[2])]];
-      const sh=[c[0]-av[0],c[1]-av[1],c[2]-av[2]];
+      const sh=[tc[0]-av[0],tc[1]-av[1],tc[2]-av[2]];
       for(let y=0;y<h;y++){
         let p=((y0+y)*W+x0)*4, q=(y*s)*4;
         for(let x=0;x<w;x++,p+=4,q+=4){
           for(let k=0;k<3;k++){
             const orig=lut[td[q+k]];
             const shifted=orig+sh[k];                          // detail kept, mean matched
-            const matched=shifted*keep + c[k]*(1-keep);        // less detail → flatter colour
+            const matched=shifted*keep + tc[k]*(1-keep);        // less detail → flatter colour
             let v=orig*(1-a)+matched*a;
             out[p+k]=v<0?0:v>255?255:v;
           }
@@ -621,7 +663,7 @@ $('exportPng').onclick=()=>{
   },30);
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
     syncNums();
@@ -649,6 +691,63 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
   n.addEventListener('focus',()=>n.select());
 });
 
+/* ---------- colour image ---------- */
+async function setColorImg(file,{save=true}={}){
+  if(!file){ state.colorImg=null; if(save) await dbSet('colorImg',null); }
+  else {
+    const bmp=await loadBitmap(file);
+    const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height; c.getContext('2d').drawImage(bmp,0,0);
+    state.colorImg=c; if(save) await dbSet('colorImg',file);
+  }
+  const has=!!state.colorImg;
+  $('colorClear').disabled=!has;
+  $('colorThumb').style.display=has?'block':'none';
+  if(has) $('colorThumb').src=state.colorImg.toDataURL('image/jpeg',.7);
+  $('colorInfo').textContent = has ? `색 입히기: 선택한 이미지 (${state.colorImg.width} × ${state.colorImg.height}) · 비율이 다르면 가운데 기준으로 맞춰요.` : '선택하지 않으면 메인 이미지 색으로 입혀요. 비율이 다르면 가운데 기준으로 맞춰요.';
+  schedule();
+}
+$('colorInput').onchange=e=>{ if(e.target.files[0]) setColorImg(e.target.files[0]); e.target.value=''; };
+$('colorClear').onclick=()=>setColorImg(null);
+
+/* ---------- presets ---------- */
+const PRESET_KEY='photo-mosaic-presets';
+function readPresets(){ try{ return JSON.parse(localStorage.getItem(PRESET_KEY)||'{}'); }catch(e){ return {}; } }
+function writePresets(p){ localStorage.setItem(PRESET_KEY,JSON.stringify(p)); }
+function currentSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; return o; }
+function applySettings(o){
+  SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; });
+  if(o.seed) state.seed=o.seed;
+  $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
+  syncNums(); schedule();
+}
+function refreshPresetList(sel){
+  const p=readPresets(), names=Object.keys(p).sort((a,b)=>a.localeCompare(b,'ko')), el=$('presetList');
+  el.innerHTML = names.length ? names.map(n=>`<option></option>`).join('') : '<option value="">저장된 프리셋 없음</option>';
+  names.forEach((n,i)=>{ el.options[i].value=n; el.options[i].textContent=n; });
+  if(sel && names.includes(sel)) el.value=sel;
+  $('presetLoad').disabled=$('presetDelete').disabled=!names.length;
+}
+$('presetSave').onclick=()=>{
+  const cur=$('presetList').value;
+  const name=(prompt('프리셋 이름 (같은 이름이면 덮어써요)',cur||'')||'').trim(); if(!name) return;
+  const p=readPresets(); if(p[name] && name!==cur && !confirm(`"${name}" 프리셋을 덮어쓸까요?`)) return;
+  p[name]=currentSettings(); writePresets(p); refreshPresetList(name);
+};
+$('presetLoad').onclick=()=>{ const n=$('presetList').value, p=readPresets(); if(p[n]) applySettings(p[n]); };
+$('presetDelete').onclick=()=>{ const n=$('presetList').value; if(!n||!confirm(`"${n}" 프리셋을 삭제할까요?`)) return; const p=readPresets(); delete p[n]; writePresets(p); refreshPresetList(); };
+$('presetExport').onclick=()=>{
+  const b=new Blob([JSON.stringify(readPresets(),null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='mosaic-presets.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+$('presetImport').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  try{ const inc=JSON.parse(await f.text()); if(typeof inc!=='object'||Array.isArray(inc)) throw 0;
+       const p=readPresets(); let n=0; for(const [k,v] of Object.entries(inc)) if(v&&typeof v==='object'){ p[k]=v; n++; }
+       writePresets(p); refreshPresetList(); alert(`프리셋 ${n}개를 가져왔어요.`); }
+  catch(err){ alert('프리셋 파일을 읽지 못했어요.'); }
+};
+refreshPresetList();
+
 /* ---------- startup: last state, otherwise bundled defaults ---------- */
 async function loadDefaultMain(){
   const D=window.MOSAIC_DEFAULTS; if(!D||!D.main) return;
@@ -671,6 +770,7 @@ $('resetDefaults').onclick=async()=>{
   syncNums();
   const savedMain=await dbGet('main'), savedCrop=await dbGet('crop'), savedTiles=await dbGet('tiles');
   if(savedMain) await setMain(savedMain,{save:false,crop:savedCrop||null}); else await loadDefaultMain();
+  const savedColor=await dbGet('colorImg'); if(savedColor) await setColorImg(savedColor,{save:false});
   if(Array.isArray(savedTiles)){ status('타일 불러오는 중…'); await loadTileBlobs(savedTiles); } else await loadDefaultTiles();
   status(''); updateTileInfo(); schedule();
 })();
