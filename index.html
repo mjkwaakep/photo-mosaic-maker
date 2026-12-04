@@ -118,9 +118,15 @@
     <h2>5. 타일 표현</h2>
     <label>타일 배치</label>
     <select id="placeMode">
-      <option value="random">랜덤</option>
-      <option value="match">색이 비슷한 타일 우선 (랜덤 섞음)</option>
+      <option value="lum">밝기 맞춤 (어두운 곳엔 어두운 사진)</option>
+      <option value="match">색 맞춤 (비슷한 색 사진)</option>
+      <option value="random">완전 랜덤</option>
     </select>
+    <div id="spreadRow">
+      <label>밝기 맞춤 섞임 정도</label>
+      <div class="row"><input type="range" id="spread" min="1" max="50" value="8"><span class="val" id="spreadVal">8%</span></div>
+      <div class="hint">낮을수록 밝기에 딱 맞는 사진만, 높을수록 비슷한 밝기 안에서 더 다양하게 섞여요.</div>
+    </div>
     <label>색 입히기 강도</label>
     <div class="row"><input type="range" id="tint" min="0" max="100" value="85"><span class="val" id="tintVal">85%</span></div>
     <label>원본 디테일 유지</label>
@@ -399,7 +405,7 @@ function settings(){
   return {
     dpi,W,cell,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
-    place:$('placeMode').value, tint:+$('tint').value/100, detail:+$('detail').value/100,
+    place:$('placeMode').value, spread:+$('spread').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, pixelOnly:$('pixelOnly').checked,
   };
 }
@@ -428,7 +434,25 @@ function assignTiles(grid,S){
   const T=state.tiles, n=grid.cols*grid.rows, out=new Int32Array(n);
   if(!T.length) return out;
   const r=rng(state.seed);
-  if(S.place==='random'){
+  if(S.place==='lum'){
+    // rank-based brightness matching: the k-th darkest cell gets a tile from around the k-th darkest tile,
+    // so the whole tile set is used even when the photos are mostly bright or mostly dark.
+    const L=c=>0.299*c[0]+0.587*c[1]+0.114*c[2];
+    const order=T.map((t,j)=>[L(t.avg),j]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+    const cellRank=new Float32Array(n);
+    const cs=Array.from({length:n},(_,i)=>[L(grid.cellColors[i]),i]).sort((a,b)=>a[0]-b[0]);
+    // equal luminance → same percentile
+    for(let a=0;a<n;){ let b=a; while(b+1<n&&cs[b+1][0]===cs[a][0]) b++; const p=n>1?((a+b)/2)/(n-1):0.5; for(let k=a;k<=b;k++) cellRank[cs[k][1]]=p; a=b+1; }
+    const half=Math.max(1,Math.round(T.length*S.spread/2));
+    for(let i=0;i<n;i++){
+      const center=Math.round(cellRank[i]*(T.length-1));
+      const lo=Math.max(0,center-half), hi=Math.min(T.length-1,center+half);
+      const left=i%grid.cols?out[i-1]:-1, up=i>=grid.cols?out[i-grid.cols]:-1;
+      let pick=-1;
+      for(let tries=0;tries<6;tries++){ const j=order[lo+Math.floor(r()*(hi-lo+1))]; pick=j; if(j!==left&&j!==up) break; }
+      out[i]=pick;
+    }
+  } else if(S.place==='random'){
     let bag=[];
     for(let i=0;i<n;i++){
       if(!bag.length){ bag=T.map((_,j)=>j); for(let j=bag.length-1;j>0;j--){const k=Math.floor(r()*(j+1));[bag[j],bag[k]]=[bag[k],bag[j]];} }
@@ -539,8 +563,10 @@ $('exportPng').onclick=()=>{
   },30);
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','tint','detail','gap','pixelOnly'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','tint','detail','gap','pixelOnly'].forEach(id=>{
   $(id).addEventListener('input',()=>{
+    $('spreadVal').textContent=$('spread').value+'%';
+    $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
     $('colorsVal').textContent=$('colors').value;
     $('tintVal').textContent=$('tint').value+'%';
     $('detailVal').textContent=$('detail').value+'%';
