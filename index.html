@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>포토 모자이크 메이커</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--bg:#f4f3f0;--panel:#fff;--line:#e2e0db;--ink:#1d1d1b;--sub:#7a776f;--acc:#1d1d1b}
+  *{box-sizing:border-box}
+  body{margin:0;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard",sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-columns:320px 1fr;height:100vh;overflow:hidden}
+  aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:18px 18px 40px}
+  h1{font-size:15px;margin:0 0 16px;letter-spacing:-.01em}
+  section{border-top:1px solid var(--line);padding:14px 0}
+  section h2{font-size:11px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.06em;margin:0 0 10px}
+  label{display:block;margin:8px 0 4px;color:var(--sub);font-size:12px}
+  .row{display:flex;gap:6px;align-items:center}
+  input[type=number],select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+  input[type=range]{width:100%}
+  .row select{width:auto}
+  .val{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+  button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;cursor:pointer;color:var(--ink)}
+  button:hover,.btn:hover{border-color:#bbb}
+  button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+  button:disabled{opacity:.4;cursor:default}
+  .btn input{display:none}
+  .full{width:100%}
+  .hint{color:var(--sub);font-size:11.5px;margin-top:6px}
+  .thumbs{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;margin-top:8px}
+  .thumbs img,.thumbs canvas{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+  #mainThumb{width:100%;max-height:140px;object-fit:contain;background:#eee;border-radius:6px;margin-top:8px;display:none}
+  .palette{display:flex;flex-wrap:wrap;gap:2px;margin-top:8px}
+  .palette i{width:14px;height:14px;display:block;border-radius:2px}
+  .check{display:flex;align-items:center;gap:6px;margin:8px 0 0;color:var(--ink);font-size:12.5px}
+  main{position:relative;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:28px}
+  #stage{max-width:100%;max-height:calc(100vh - 56px);box-shadow:0 2px 20px rgba(0,0,0,.12);background:#fff;image-rendering:auto}
+  #stage.zoom{max-width:none;max-height:none}
+  #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--sub);text-align:center;pointer-events:none}
+  #status{position:fixed;right:16px;bottom:14px;background:rgba(29,29,27,.85);color:#fff;padding:6px 10px;border-radius:6px;font-size:12px;display:none}
+  .stats{font-variant-numeric:tabular-nums;color:var(--sub);font-size:12px;margin-top:8px;line-height:1.6}
+  main.drag{outline:3px dashed #999;outline-offset:-14px}
+  /* crop modal */
+  #cropModal{position:fixed;inset:0;background:rgba(20,20,18,.88);display:none;flex-direction:column;z-index:10}
+  #cropModal.open{display:flex}
+  .cropbar{display:flex;gap:8px;align-items:center;padding:12px 16px;color:#fff;flex-wrap:wrap}
+  .cropbar select,.cropbar input{width:auto;background:#fff}
+  .cropbar .sp{flex:1}
+  #cropWrap{flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:20px;user-select:none}
+  #cropBox{position:relative;line-height:0}
+  #cropImg{max-width:calc(100vw - 40px);max-height:calc(100vh - 110px);display:block}
+  #cropRect{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.55);outline:1px solid #fff;cursor:move;touch-action:none}
+  #cropRect::before,#cropRect::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(to right,transparent 33.2%,rgba(255,255,255,.45) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.45) 66.6%,transparent 66.8%)}
+  #cropRect::after{background:linear-gradient(to bottom,transparent 33.2%,rgba(255,255,255,.45) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.45) 66.6%,transparent 66.8%)}
+  .h{position:absolute;width:14px;height:14px;background:#fff;border:1px solid #333;touch-action:none}
+  .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.h.ne{right:-7px;top:-7px;cursor:nesw-resize}
+  .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}.h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  #cropSize{font-variant-numeric:tabular-nums;opacity:.8}
+</style>
+</head>
+<body>
+<aside>
+  <h1>포토 모자이크 메이커</h1>
+
+  <section>
+    <h2>1. 메인 이미지</h2>
+    <label class="btn full">메인 이미지 선택 / 교체<input type="file" id="mainInput" accept="image/*"></label>
+    <img id="mainThumb" alt="">
+    <div class="row" style="margin-top:6px">
+      <button id="cropBtn" class="full" disabled>트리밍</button>
+      <button id="cropReset" class="full" disabled>트리밍 해제</button>
+    </div>
+    <div class="hint" id="cropInfo">미리보기 영역에 끌어다 놓아도 돼요.</div>
+  </section>
+
+  <section>
+    <h2>2. 작은 이미지 (타일)</h2>
+    <div class="row">
+      <label class="btn" style="flex:1">폴더 선택<input type="file" id="folderInput" webkitdirectory multiple></label>
+      <label class="btn" style="flex:1">파일 추가<input type="file" id="filesInput" accept="image/*" multiple></label>
+    </div>
+    <div class="row" style="margin-top:6px"><button id="clearTiles" class="full">타일 비우기</button></div>
+    <div class="hint" id="tileInfo">타일 0개 · 타일이 없으면 색 박스로만 표시돼요.</div>
+    <div class="thumbs" id="tileThumbs"></div>
+  </section>
+
+  <section>
+    <h2>3. 크기</h2>
+    <label>출력 가로 크기</label>
+    <div class="row">
+      <input type="number" id="outW" value="3000" min="10" step="1">
+      <select id="outUnit"><option value="px">px</option><option value="mm">mm</option></select>
+    </div>
+    <label>해상도 (mm 계산용)</label>
+    <div class="row"><input type="number" id="dpi" value="300" min="36" step="1"><span>dpi</span></div>
+    <label>모자이크 한 칸 크기</label>
+    <div class="row">
+      <input type="number" id="cell" value="40" min="0.1" step="any">
+      <select id="cellUnit"><option value="px">px</option><option value="mm">mm</option></select>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section>
+    <h2>4. 색상 (GIF 디더 없음)</h2>
+    <label class="check"><input type="checkbox" id="quantOn" checked> 색상 수 제한 사용</label>
+    <label>색상 수</label>
+    <div class="row"><input type="range" id="colors" min="1" max="128" value="32"><span class="val" id="colorsVal">32</span></div>
+    <label>색상 감소 방식</label>
+    <select id="quantMode">
+      <option value="selective">선택 (Selective)</option>
+      <option value="perceptual">지각 (Perceptual)</option>
+      <option value="adaptive">혼합 (Adaptive)</option>
+    </select>
+    <div class="palette" id="palette"></div>
+  </section>
+
+  <section>
+    <h2>5. 타일 표현</h2>
+    <label>타일 배치</label>
+    <select id="placeMode">
+      <option value="random">랜덤</option>
+      <option value="match">색이 비슷한 타일 우선 (랜덤 섞음)</option>
+    </select>
+    <label>색 입히기 강도</label>
+    <div class="row"><input type="range" id="tint" min="0" max="100" value="85"><span class="val" id="tintVal">85%</span></div>
+    <label>원본 디테일 유지</label>
+    <div class="row"><input type="range" id="detail" min="0" max="100" value="60"><span class="val" id="detailVal">60%</span></div>
+    <label>칸 사이 간격 (px)</label>
+    <div class="row"><input type="range" id="gap" min="0" max="10" value="0"><span class="val" id="gapVal">0</span></div>
+    <label class="check"><input type="checkbox" id="pixelOnly"> 타일 없이 색 박스만 보기</label>
+    <div class="row" style="margin-top:10px"><button id="shuffle" class="full">타일 다시 섞기</button></div>
+  </section>
+
+  <section>
+    <h2>6. 저장</h2>
+    <div class="row">
+      <button id="render" class="full">미리보기 새로고침</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="exportPng" class="primary full" disabled>PNG 저장 (원본 크기)</button>
+    </div>
+    <label class="check"><input type="checkbox" id="zoom"> 미리보기 실제 크기로 보기</label>
+    <div class="hint">미리보기는 빠르게 보이도록 줄여서 그리고, 저장할 때 설정한 크기 그대로 다시 그려요.</div>
+  </section>
+</aside>
+
+<main id="main">
+  <canvas id="stage"></canvas>
+  <div id="empty">메인 이미지를 선택하거나 여기에 끌어다 놓으세요.</div>
+</main>
+<div id="status"></div>
+
+<div id="cropModal">
+  <div class="cropbar">
+    <strong>트리밍</strong>
+    <span style="margin-left:12px">비율</span>
+    <select id="cropRatio">
+      <option value="free">자유</option>
+      <option value="orig">원본 비율</option>
+      <option value="1:1">1:1</option>
+      <option value="3:4">3:4 (세로)</option>
+      <option value="4:3">4:3 (가로)</option>
+      <option value="2:3">2:3 (세로)</option>
+      <option value="3:2">3:2 (가로)</option>
+      <option value="210:297">A 계열 세로 (A4 등)</option>
+      <option value="297:210">A 계열 가로</option>
+      <option value="9:16">9:16</option>
+      <option value="16:9">16:9</option>
+      <option value="custom">직접 입력</option>
+    </select>
+    <span id="customRatio" style="display:none"><input type="number" id="crW" value="1" min="0.01" step="any" style="width:64px"> : <input type="number" id="crH" value="1" min="0.01" step="any" style="width:64px"></span>
+    <span id="cropSize"></span>
+    <span class="sp"></span>
+    <button id="cropAll">전체 선택</button>
+    <button id="cropCancel">취소</button>
+    <button id="cropApply" class="primary">적용</button>
+  </div>
+  <div id="cropWrap">
+    <div id="cropBox">
+      <canvas id="cropImg"></canvas>
+      <div id="cropRect"><i class="h nw" data-h="nw"></i><i class="h ne" data-h="ne"></i><i class="h sw" data-h="sw"></i><i class="h se" data-h="se"></i></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const TILE_RES = 128;           // stored tile thumbnail size
+const PREVIEW_MAX_PX = 2400;    // longest side of preview render
+
+const state = {
+  main: null,        // HTMLCanvasElement of main image
+  tiles: [],         // {canvas, avg:[r,g,b]}
+  seed: 1,
+};
+
+/* ---------- utils ---------- */
+function status(t){ const s=$('status'); if(!t){s.style.display='none';return;} s.textContent=t; s.style.display='block'; }
+function rng(seed){ let a=seed>>>0||1; return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+const toPx = (v,unit,dpi) => unit==='mm' ? v/25.4*dpi : v;
+
+async function loadBitmap(file){
+  try { return await createImageBitmap(file); }
+  catch(e){
+    return await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=rej; im.src=URL.createObjectURL(file); });
+  }
+}
+
+/* ---------- main image ---------- */
+async function setMain(file){
+  status('메인 이미지 불러오는 중…');
+  const bmp = await loadBitmap(file);
+  const c = document.createElement('canvas');
+  c.width = bmp.width; c.height = bmp.height;
+  c.getContext('2d').drawImage(bmp,0,0);
+  state.orig = c; state.crop = null;
+  $('cropBtn').disabled=false;
+  applyMain();
+  status('');
+}
+function applyMain(){
+  const o=state.orig, cr=state.crop;
+  if(!cr){ state.main=o; }
+  else {
+    const c=document.createElement('canvas'); c.width=Math.round(cr.w); c.height=Math.round(cr.h);
+    c.getContext('2d').drawImage(o,cr.x,cr.y,cr.w,cr.h,0,0,c.width,c.height);
+    state.main=c;
+  }
+  $('cropReset').disabled=!cr;
+  $('cropInfo').textContent = cr ? `트리밍됨 · ${Math.round(cr.w)} × ${Math.round(cr.h)} px (원본 ${o.width} × ${o.height})` : `원본 ${o.width} × ${o.height} px`;
+  $('mainThumb').src = state.main.toDataURL('image/jpeg',.7);
+  $('mainThumb').style.display='block';
+  $('empty').style.display='none';
+  $('exportPng').disabled=false;
+  schedule();
+}
+
+/* ---------- crop ---------- */
+const crop={r:null,disp:1};   // r = rect in image px
+function cropRatio(){
+  const v=$('cropRatio').value, o=state.orig;
+  if(v==='free') return null;
+  if(v==='orig') return o.width/o.height;
+  if(v==='custom') return (+$('crW').value||1)/(+$('crH').value||1);
+  const [a,b]=v.split(':').map(Number); return a/b;
+}
+function fitRatio(){
+  const R=cropRatio(), o=state.orig; if(!R) return;
+  let {x,y,w,h}=crop.r; const cx=x+w/2, cy=y+h/2;
+  // keep area roughly, then clamp into image
+  let nw=Math.sqrt(w*h*R), nh=nw/R;
+  const k=Math.min(1,o.width/nw,o.height/nh); nw*=k; nh*=k;
+  crop.r={x:Math.min(Math.max(0,cx-nw/2),o.width-nw), y:Math.min(Math.max(0,cy-nh/2),o.height-nh), w:nw, h:nh};
+}
+function drawCropRect(){
+  const s=crop.disp, r=crop.r, el=$('cropRect');
+  el.style.left=r.x*s+'px'; el.style.top=r.y*s+'px'; el.style.width=r.w*s+'px'; el.style.height=r.h*s+'px';
+  $('cropSize').textContent=`${Math.round(r.w)} × ${Math.round(r.h)} px`;
+}
+function openCrop(){
+  const o=state.orig, cv=$('cropImg');
+  const maxW=innerWidth-40, maxH=innerHeight-110;
+  const s=Math.min(1,maxW/o.width,maxH/o.height);
+  cv.width=Math.round(o.width*s); cv.height=Math.round(o.height*s);
+  const x=cv.getContext('2d'); x.imageSmoothingQuality='high'; x.drawImage(o,0,0,cv.width,cv.height);
+  crop.disp=cv.width/o.width;
+  crop.r = state.crop ? {...state.crop} : {x:0,y:0,w:o.width,h:o.height};
+  $('cropModal').classList.add('open');
+  drawCropRect();
+}
+$('cropBtn').onclick=openCrop;
+$('cropReset').onclick=()=>{ state.crop=null; applyMain(); };
+$('cropCancel').onclick=()=>$('cropModal').classList.remove('open');
+$('cropApply').onclick=()=>{
+  const o=state.orig, r=crop.r;
+  const full = r.x<0.5 && r.y<0.5 && Math.abs(r.w-o.width)<1 && Math.abs(r.h-o.height)<1;
+  state.crop = full ? null : {...r};
+  $('cropModal').classList.remove('open'); applyMain();
+};
+$('cropAll').onclick=()=>{ const o=state.orig; crop.r={x:0,y:0,w:o.width,h:o.height}; fitRatio(); drawCropRect(); };
+$('cropRatio').onchange=()=>{ $('customRatio').style.display=$('cropRatio').value==='custom'?'inline':'none'; fitRatio(); drawCropRect(); };
+['crW','crH'].forEach(id=>$(id).oninput=()=>{ fitRatio(); drawCropRect(); });
+addEventListener('keydown',e=>{ if(!$('cropModal').classList.contains('open')) return; if(e.key==='Escape') $('cropCancel').click(); if(e.key==='Enter') $('cropApply').click(); });
+
+$('cropRect').addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  const o=state.orig, s=crop.disp, start={...crop.r}, px=e.clientX, py=e.clientY;
+  const handle=e.target.dataset.h||'move', R=cropRatio(), MIN=10;
+  e.target.setPointerCapture(e.pointerId);
+  const move=ev=>{
+    const dx=(ev.clientX-px)/s, dy=(ev.clientY-py)/s;
+    let {x,y,w,h}=start;
+    if(handle==='move'){
+      x=Math.min(Math.max(0,x+dx),o.width-w); y=Math.min(Math.max(0,y+dy),o.height-h);
+    } else {
+      // anchor = opposite corner
+      const ax = handle.includes('w') ? x+w : x, ay = handle.includes('n') ? y+h : y;
+      let cx = handle.includes('w') ? x+dx : x+w+dx, cy = handle.includes('n') ? y+dy : y+h+dy;
+      cx=Math.min(Math.max(0,cx),o.width); cy=Math.min(Math.max(0,cy),o.height);
+      let nw=Math.max(MIN,Math.abs(cx-ax)), nh=Math.max(MIN,Math.abs(cy-ay));
+      if(R){
+        if(nw/nh>R) nw=nh*R; else nh=nw/R;
+        const maxW = handle.includes('w') ? ax : o.width-ax, maxH = handle.includes('n') ? ay : o.height-ay;
+        const k=Math.min(1,maxW/nw,maxH/nh); nw*=k; nh*=k;
+      }
+      x = handle.includes('w') ? ax-nw : ax; y = handle.includes('n') ? ay-nh : ay; w=nw; h=nh;
+    }
+    crop.r={x,y,w,h}; drawCropRect();
+  };
+  const up=()=>{ removeEventListener('pointermove',move); removeEventListener('pointerup',up); };
+  addEventListener('pointermove',move); addEventListener('pointerup',up);
+});
+$('mainInput').onchange = e => e.target.files[0] && setMain(e.target.files[0]);
+const mainEl=$('main');
+mainEl.addEventListener('dragover',e=>{e.preventDefault();mainEl.classList.add('drag');});
+mainEl.addEventListener('dragleave',()=>mainEl.classList.remove('drag'));
+mainEl.addEventListener('drop',e=>{e.preventDefault();mainEl.classList.remove('drag');const f=[...e.dataTransfer.files].find(f=>f.type.startsWith('image/'));if(f)setMain(f);});
+
+/* ---------- tiles ---------- */
+function makeTile(src){
+  const c=document.createElement('canvas'); c.width=c.height=TILE_RES;
+  const x=c.getContext('2d',{willReadFrequently:true});
+  const w=src.width,h=src.height,s=Math.min(w,h);
+  x.imageSmoothingQuality='high';
+  x.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,TILE_RES,TILE_RES);
+  const d=x.getImageData(0,0,TILE_RES,TILE_RES).data;
+  let r=0,g=0,b=0; for(let i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];b+=d[i+2];}
+  const n=d.length/4;
+  return {canvas:c, data:d, avg:[r/n,g/n,b/n]};
+}
+async function addTiles(files){
+  files=[...files].filter(f=>/^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(f.name));
+  files=files.filter(f=>!f.name.startsWith('._'));
+  let done=0;
+  for(const f of files){
+    try{ const b=await loadBitmap(f); state.tiles.push(makeTile(b)); if(b.close) b.close(); }catch(e){}
+    done++; if(done%10===0) status(`타일 불러오는 중… ${done}/${files.length}`);
+  }
+  status(''); updateTileInfo(); schedule();
+}
+function updateTileInfo(){
+  $('tileInfo').textContent = `타일 ${state.tiles.length}개` + (state.tiles.length?'':' · 타일이 없으면 색 박스로만 표시돼요.');
+  const box=$('tileThumbs'); box.innerHTML='';
+  state.tiles.slice(0,32).forEach(t=>{ const c=document.createElement('canvas'); c.width=c.height=48; c.getContext('2d').drawImage(t.canvas,0,0,48,48); box.appendChild(c); });
+}
+$('folderInput').onchange=e=>addTiles(e.target.files);
+$('filesInput').onchange=e=>addTiles(e.target.files);
+$('clearTiles').onclick=()=>{state.tiles=[];updateTileInfo();schedule();};
+
+/* ---------- color quantization (no dither) ---------- */
+// weights per mode: selective favours perceptually important colours, perceptual weights by eye sensitivity
+function weights(mode){ return mode==='perceptual'?[0.299,0.587,0.114]:mode==='selective'?[0.35,0.45,0.2]:[1/3,1/3,1/3]; }
+function medianCut(colors, k, w){
+  // colors: Float32Array rgb triplets (count n)
+  const n=colors.length/3;
+  let boxes=[{idx:Array.from({length:n},(_,i)=>i)}];
+  const stat=b=>{
+    let mn=[255,255,255],mx=[0,0,0];
+    for(const i of b.idx){ for(let c=0;c<3;c++){ const v=colors[i*3+c]; if(v<mn[c])mn[c]=v; if(v>mx[c])mx[c]=v; } }
+    const rng=[0,1,2].map(c=>(mx[c]-mn[c])*w[c]);
+    const ch=rng.indexOf(Math.max(...rng));
+    b.ch=ch; b.score=rng[ch]*Math.sqrt(b.idx.length);
+  };
+  boxes.forEach(stat);
+  while(boxes.length<k){
+    boxes.sort((a,b)=>b.score-a.score);
+    const b=boxes[0]; if(b.idx.length<2||b.score===0) break;
+    b.idx.sort((p,q)=>colors[p*3+b.ch]-colors[q*3+b.ch]);
+    const mid=b.idx.length>>1;
+    const a1={idx:b.idx.slice(0,mid)}, a2={idx:b.idx.slice(mid)};
+    stat(a1); stat(a2); boxes.splice(0,1,a1,a2);
+  }
+  return boxes.map(b=>{ let r=0,g=0,bl=0; for(const i of b.idx){r+=colors[i*3];g+=colors[i*3+1];bl+=colors[i*3+2];} const m=b.idx.length||1; return [r/m,g/m,bl/m]; });
+}
+function nearest(pal,r,g,b,w){
+  let best=0,bd=Infinity;
+  for(let p=0;p<pal.length;p++){ const c=pal[p]; const d=w[0]*(c[0]-r)**2+w[1]*(c[1]-g)**2+w[2]*(c[2]-b)**2; if(d<bd){bd=d;best=p;} }
+  return best;
+}
+function quantize(colors,k,mode){
+  const w=weights(mode);
+  let pal=medianCut(colors,k,w);
+  const n=colors.length/3, assign=new Int32Array(n);
+  for(let it=0;it<4;it++){ // k-means refinement
+    const sum=pal.map(()=>[0,0,0,0]);
+    for(let i=0;i<n;i++){ const a=nearest(pal,colors[i*3],colors[i*3+1],colors[i*3+2],w); assign[i]=a; const s=sum[a]; s[0]+=colors[i*3];s[1]+=colors[i*3+1];s[2]+=colors[i*3+2];s[3]++; }
+    pal=pal.map((c,j)=>sum[j][3]?[sum[j][0]/sum[j][3],sum[j][1]/sum[j][3],sum[j][2]/sum[j][3]]:c);
+  }
+  pal=pal.map(c=>c.map(Math.round));
+  for(let i=0;i<n;i++) assign[i]=nearest(pal,colors[i*3],colors[i*3+1],colors[i*3+2],w);
+  return {pal,assign};
+}
+
+/* ---------- grid ---------- */
+function settings(){
+  const dpi=+$('dpi').value||300;
+  const W=Math.max(10,Math.round(toPx(+$('outW').value,$('outUnit').value,dpi)));
+  const cell=Math.max(1,toPx(+$('cell').value,$('cellUnit').value,dpi));
+  return {
+    dpi,W,cell,
+    quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
+    place:$('placeMode').value, tint:+$('tint').value/100, detail:+$('detail').value/100,
+    gap:+$('gap').value, pixelOnly:$('pixelOnly').checked,
+  };
+}
+function buildGrid(S){
+  const m=state.main;
+  const H=Math.round(S.W*m.height/m.width);
+  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell));
+  // average colour per cell by stepwise downscale
+  let src=m, w=m.width, h=m.height;
+  while(w/2>cols*2 && h/2>rows*2){ const c=document.createElement('canvas'); c.width=Math.round(w/2); c.height=Math.round(h/2); const x=c.getContext('2d'); x.imageSmoothingQuality='high'; x.drawImage(src,0,0,c.width,c.height); src=c; w=c.width; h=c.height; }
+  const g=document.createElement('canvas'); g.width=cols; g.height=rows;
+  const gx=g.getContext('2d',{willReadFrequently:true}); gx.imageSmoothingQuality='high'; gx.drawImage(src,0,0,cols,rows);
+  const d=gx.getImageData(0,0,cols,rows).data;
+  const colors=new Float32Array(cols*rows*3);
+  for(let i=0;i<cols*rows;i++){colors[i*3]=d[i*4];colors[i*3+1]=d[i*4+1];colors[i*3+2]=d[i*4+2];}
+  let cellColors=[], pal=null;
+  if(S.quantOn){
+    const q=quantize(colors,S.colors,S.quantMode); pal=q.pal;
+    for(let i=0;i<cols*rows;i++) cellColors.push(pal[q.assign[i]]);
+  } else {
+    for(let i=0;i<cols*rows;i++) cellColors.push([colors[i*3],colors[i*3+1],colors[i*3+2]]);
+  }
+  return {cols,rows,cellColors,pal};
+}
+function assignTiles(grid,S){
+  const T=state.tiles, n=grid.cols*grid.rows, out=new Int32Array(n);
+  if(!T.length) return out;
+  const r=rng(state.seed);
+  if(S.place==='random'){
+    let bag=[];
+    for(let i=0;i<n;i++){
+      if(!bag.length){ bag=T.map((_,j)=>j); for(let j=bag.length-1;j>0;j--){const k=Math.floor(r()*(j+1));[bag[j],bag[k]]=[bag[k],bag[j]];} }
+      out[i]=bag.pop();
+    }
+  } else {
+    const K=Math.min(T.length,6);
+    for(let i=0;i<n;i++){
+      const c=grid.cellColors[i];
+      const ds=T.map((t,j)=>[(t.avg[0]-c[0])**2+(t.avg[1]-c[1])**2+(t.avg[2]-c[2])**2,j]).sort((a,b)=>a[0]-b[0]).slice(0,K);
+      const left=i%grid.cols?out[i-1]:-1, up=i>=grid.cols?out[i-grid.cols]:-1;
+      const cand=ds.filter(x=>x[1]!==left&&x[1]!==up); const pool=cand.length?cand:ds;
+      out[i]=pool[Math.floor(r()*pool.length)][1];
+    }
+  }
+  return out;
+}
+
+/* ---------- render ---------- */
+function render(S,scale,target){
+  const grid=buildGrid(S);
+  const {cols,rows,cellColors}=grid;
+  const cellF=S.cell*scale;
+  const W=Math.round(cols*cellF), H=Math.round(rows*cellF);
+  target.width=W; target.height=H;
+  const ctx=target.getContext('2d');
+  const gap=Math.round(S.gap*scale);
+  const useTiles=state.tiles.length && !S.pixelOnly;
+  const tileIdx=useTiles?assignTiles(grid,S):null;
+  const img=ctx.createImageData(W,H); const out=img.data;
+  // background white for gaps
+  if(gap>0) for(let i=0;i<out.length;i+=4){out[i]=out[i+1]=out[i+2]=255;out[i+3]=255;}
+  // per-size resampled tiles cache
+  const cache=new Map();
+  const tileAt=(j,s)=>{ const key=j+'_'+s; let v=cache.get(key); if(!v){ const c=document.createElement('canvas'); c.width=c.height=s; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(state.tiles[j].canvas,0,0,s,s); v=x.getImageData(0,0,s,s).data; cache.set(key,v);} return v; };
+  for(let gy=0;gy<rows;gy++){
+    const y0=Math.round(gy*cellF), y1=Math.round((gy+1)*cellF)-gap;
+    for(let gx=0;gx<cols;gx++){
+      const x0=Math.round(gx*cellF), x1=Math.round((gx+1)*cellF)-gap;
+      const i=gy*cols+gx, c=cellColors[i];
+      const w=x1-x0, h=y1-y0; if(w<=0||h<=0) continue;
+      if(!useTiles){
+        for(let y=y0;y<y1;y++){ let p=(y*W+x0)*4; for(let x=x0;x<x1;x++,p+=4){out[p]=c[0];out[p+1]=c[1];out[p+2]=c[2];out[p+3]=255;} }
+        continue;
+      }
+      const t=state.tiles[tileIdx[i]], s=Math.max(w,h), td=tileAt(tileIdx[i],s);
+      // colour match: shift tile mean to target (keeps detail) then blend toward flat colour
+      const a=S.tint, keep=S.detail;
+      const sh=[c[0]-t.avg[0],c[1]-t.avg[1],c[2]-t.avg[2]];
+      for(let y=0;y<h;y++){
+        let p=((y0+y)*W+x0)*4, q=(y*s)*4;
+        for(let x=0;x<w;x++,p+=4,q+=4){
+          for(let k=0;k<3;k++){
+            const orig=td[q+k];
+            const shifted=orig+sh[k];                          // detail kept, mean matched
+            const matched=shifted*keep + c[k]*(1-keep);        // less detail → flatter colour
+            let v=orig*(1-a)+matched*a;
+            out[p+k]=v<0?0:v>255?255:v;
+          }
+          out[p+3]=255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img,0,0);
+  return grid;
+}
+
+function updateStats(){
+  if(!state.main){ $('stats').textContent=''; return; }
+  const S=settings();
+  const H=Math.round(S.W*state.main.height/state.main.width);
+  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell));
+  const mm=v=>(v/S.dpi*25.4).toFixed(1);
+  $('stats').innerHTML=`출력 ${Math.round(cols*S.cell)} × ${Math.round(rows*S.cell)} px (${mm(cols*S.cell)} × ${mm(rows*S.cell)} mm @${S.dpi}dpi)<br>칸 ${S.cell.toFixed(1)} px · ${cols} × ${rows} = ${(cols*rows).toLocaleString()}칸`;
+}
+
+let timer=null;
+function schedule(){ clearTimeout(timer); updateStats(); timer=setTimeout(preview,180); }
+function preview(){
+  if(!state.main) return;
+  const S=settings();
+  const H=S.W*state.main.height/state.main.width;
+  const scale=$('zoom').checked?1:Math.min(1,PREVIEW_MAX_PX/Math.max(S.W,H));
+  status('그리는 중…');
+  requestAnimationFrame(()=>{
+    const t0=performance.now();
+    const grid=render(S,scale,$('stage'));
+    const pal=$('palette'); pal.innerHTML='';
+    if(grid.pal) grid.pal.forEach(c=>{const i=document.createElement('i');i.style.background=`rgb(${c})`;pal.appendChild(i);});
+    status(''); window.__lastRenderMs=performance.now()-t0;
+  });
+}
+
+$('exportPng').onclick=()=>{
+  if(!state.main) return;
+  const S=settings();
+  status('원본 크기로 그리는 중…');
+  setTimeout(()=>{
+    const c=document.createElement('canvas');
+    try{ render(S,1,c); }catch(e){ status(''); alert('이미지가 너무 커서 그릴 수 없어요. 출력 크기를 줄여주세요.'); return; }
+    c.toBlob(b=>{
+      if(!b){ status(''); alert('저장 실패: 출력 크기가 브라우저 한도를 넘었어요.'); return; }
+      const a=document.createElement('a'); a.href=URL.createObjectURL(b);
+      a.download=`mosaic_${c.width}x${c.height}.png`; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),5000); status('');
+    },'image/png');
+  },30);
+};
+
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','tint','detail','gap','pixelOnly'].forEach(id=>{
+  $(id).addEventListener('input',()=>{
+    $('colorsVal').textContent=$('colors').value;
+    $('tintVal').textContent=$('tint').value+'%';
+    $('detailVal').textContent=$('detail').value+'%';
+    $('gapVal').textContent=$('gap').value;
+    schedule();
+  });
+});
+$('zoom').onchange=()=>{ $('stage').classList.toggle('zoom',$('zoom').checked); schedule(); };
+$('shuffle').onclick=()=>{ state.seed=(Math.random()*1e9)|0; schedule(); };
+$('render').onclick=preview;
+
+// hooks for testing
+window.__mosaic={state,makeTile,schedule,settings,applyMain,openCrop,crop};
+</script>
+</body>
+</html>
