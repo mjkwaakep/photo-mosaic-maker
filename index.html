@@ -98,6 +98,7 @@
       <button id="colorClear" style="flex:1" disabled>메인 이미지 사용</button>
     </div>
     <img id="colorThumb" alt="" style="width:100%;max-height:100px;object-fit:contain;background:#eee;border-radius:6px;margin-top:8px;display:none">
+    <label class="check"><input type="checkbox" id="cropColor" checked> 메인 이미지 트리밍에 맞추기</label>
     <label class="check"><input type="checkbox" id="keepLum" checked> 명암은 메인 이미지 따르기</label>
     <div class="hint" id="colorInfo">선택하지 않으면 메인 이미지 색으로 입혀요. 이 칸에 이미지를 끌어다 놓아도 돼요.</div>
   </section>
@@ -278,7 +279,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum'];
+const SETTING_IDS=['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
@@ -485,7 +486,7 @@ function settings(){
     dpi,W,cell,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
-    gap:+$('gap').value, keepLum:$('keepLum').checked, pixelOnly:$('pixelOnly').checked,
+    gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
   };
 }
 // average colour of each grid cell; `img` is cover-fitted to the grid's aspect so a differently sized colour image still lines up
@@ -515,7 +516,15 @@ function buildGrid(S){
   const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell)), n=cols*rows;
   const main=toCells(sampleGrid(m,cols,rows),n,S);          // brightness / placement
   if(!state.colorImg) return {cols,rows,cellColors:main.cells,tintColors:main.cells,pal:main.pal};
-  const col=toCells(sampleGrid(state.colorImg,cols,rows),n,S); // colour to tint with
+  let cimg=state.colorImg;
+  if(S.cropColor && state.crop && state.orig){
+    // apply the main image's crop to the colour image, in proportion, assuming both show the same full frame
+    const o=state.orig, cr=state.crop, fx=cimg.width/o.width, fy=cimg.height/o.height;
+    const cc=document.createElement('canvas'); cc.width=Math.max(1,Math.round(cr.w*fx)); cc.height=Math.max(1,Math.round(cr.h*fy));
+    cc.getContext('2d').drawImage(cimg,cr.x*fx,cr.y*fy,cr.w*fx,cr.h*fy,0,0,cc.width,cc.height);
+    cimg=cc;
+  }
+  const col=toCells(sampleGrid(cimg,cols,rows),n,S); // colour to tint with
   let tint=col.cells;
   if(S.keepLum){ // keep the main image's light and shade, take only the hue/saturation from the colour image
     const L=c=>0.299*c[0]+0.587*c[1]+0.114*c[2];
@@ -667,7 +676,7 @@ $('exportPng').onclick=()=>{
   },30);
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
     syncNums();
