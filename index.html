@@ -160,9 +160,9 @@
       <option value="random">완전 랜덤</option>
     </select>
     <div id="spreadRow">
-      <label>밝기 맞춤 섞임 정도</label>
+      <label>섞임 정도</label>
       <div class="row"><input type="range" id="spread" min="1" max="50" value="8"><span class="val" id="spreadVal">8%</span></div>
-      <div class="hint">낮을수록 밝기에 딱 맞는 사진만, 높을수록 비슷한 밝기 안에서 더 다양하게 섞여요.</div>
+      <div class="hint">낮을수록 밝기(색)에 딱 맞는 사진만, 높을수록 더 다양하게 섞여요. 어느 쪽이든 덜 쓴 사진을 먼저 쓰고, 같은 사진은 가까이 붙지 않게 해요.</div>
     </div>
     <label>밝기 보정 강도</label>
     <div class="row"><input type="range" id="bright" min="0" max="100" value="70"><span class="val">70%</span></div>
@@ -558,43 +558,62 @@ function buildGrid(S){
   return {cols,rows,cellColors:main.cells,tintColors:tint,pal:col.pal};
 }
 function assignTiles(grid,S){
-  const T=state.tiles, n=grid.cols*grid.rows, out=new Int32Array(n);
-  if(!T.length) return out;
+  const T=state.tiles, n=grid.cols*grid.rows, cols=grid.cols, rows=grid.rows;
+  const out=new Int32Array(n).fill(-1);
+  if(!T.length){ state.lastUsed=0; return out.fill(0); }
   const r=rng(state.seed);
+  // Variety rules, applied to every mode:
+  //  1. the same photo never sits within NB cells of itself (when there are enough photos to allow it)
+  //  2. among allowed candidates, the least-used photo wins (ties broken at random)
+  //  3. cells are filled in random order so the balancing doesn't sweep in one direction
+  const used=new Int32Array(T.length);
+  const NB=T.length>=60?3:T.length>=25?2:1;
+  const near=new Set();
+  const neighbours=i=>{ near.clear(); const x=i%cols, y=(i/cols)|0;
+    for(let dy=-NB;dy<=NB;dy++){ const yy=y+dy; if(yy<0||yy>=rows) continue;
+      for(let dx=-NB;dx<=NB;dx++){ const xx=x+dx; if(xx<0||xx>=cols||(!dx&&!dy)) continue; const v=out[yy*cols+xx]; if(v>=0) near.add(v); } }
+    return near; };
+  const pick=(cands,i,widen)=>{
+    const nb=neighbours(i);
+    // if every candidate is already nearby, look a little further out (slightly less exact brightness, no clumps)
+    if(widen){ for(let w=1; w<=4 && cands.every(j=>nb.has(j)); w++) cands=widen(w); }
+    let best=[], min=Infinity;
+    for(const j of cands){ if(nb.has(j)) continue; const u=used[j]; if(u<min){min=u;best=[j];} else if(u===min) best.push(j); }
+    if(!best.length){ for(const j of cands){ const u=used[j]; if(u<min){min=u;best=[j];} else if(u===min) best.push(j); } }
+    const j=best[Math.floor(r()*best.length)]; used[j]++; return j;
+  };
+  const visit=Array.from({length:n},(_,i)=>i);
+  for(let k=n-1;k>0;k--){ const m=Math.floor(r()*(k+1)); [visit[k],visit[m]]=[visit[m],visit[k]]; }
+  const all=T.map((_,j)=>j);
+
   if(S.place==='lum'){
-    // rank-based brightness matching: the k-th darkest cell gets a tile from around the k-th darkest tile,
-    // so the whole tile set is used even when the photos are mostly bright or mostly dark.
+    // rank-based brightness matching: the k-th darkest cell gets a photo from around the k-th darkest photo,
+    // so the whole set is used even when the photos are mostly bright or mostly dark.
     const L=c=>0.299*c[0]+0.587*c[1]+0.114*c[2];
     const order=T.map((t,j)=>[L(t.avg),j]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
     const cellRank=new Float32Array(n);
     const cs=Array.from({length:n},(_,i)=>[L(grid.cellColors[i]),i]).sort((a,b)=>a[0]-b[0]);
-    // equal luminance → same percentile
     for(let a=0;a<n;){ let b=a; while(b+1<n&&cs[b+1][0]===cs[a][0]) b++; const p=n>1?((a+b)/2)/(n-1):0.5; for(let k=a;k<=b;k++) cellRank[cs[k][1]]=p; a=b+1; }
-    const half=Math.max(1,Math.round(T.length*S.spread/2));
-    for(let i=0;i<n;i++){
+    // window wide enough that neighbours can always differ
+    const half=Math.max(NB*2+2,Math.round(T.length*S.spread/2));
+    for(const i of visit){
       const center=Math.round(cellRank[i]*(T.length-1));
-      const lo=Math.max(0,center-half), hi=Math.min(T.length-1,center+half);
-      const left=i%grid.cols?out[i-1]:-1, up=i>=grid.cols?out[i-grid.cols]:-1;
-      let pick=-1;
-      for(let tries=0;tries<6;tries++){ const j=order[lo+Math.floor(r()*(hi-lo+1))]; pick=j; if(j!==left&&j!==up) break; }
-      out[i]=pick;
+      const win=h=>{ let lo=Math.max(0,center-h), hi=Math.min(T.length-1,center+h);
+        if(hi-lo<h*2){ if(lo===0) hi=Math.min(T.length-1,lo+h*2); else lo=Math.max(0,hi-h*2); }
+        return order.slice(lo,hi+1); };
+      out[i]=pick(win(half),i,w=>win(half*(1+w)));
     }
   } else if(S.place==='random'){
-    let bag=[];
-    for(let i=0;i<n;i++){
-      if(!bag.length){ bag=T.map((_,j)=>j); for(let j=bag.length-1;j>0;j--){const k=Math.floor(r()*(j+1));[bag[j],bag[k]]=[bag[k],bag[j]];} }
-      out[i]=bag.pop();
-    }
+    for(const i of visit) out[i]=pick(all,i);
   } else {
-    const K=Math.min(T.length,6);
-    for(let i=0;i<n;i++){
+    const K=Math.min(T.length,Math.max(8,Math.round(T.length*S.spread)));
+    for(const i of visit){
       const c=grid.tintColors[i];
-      const ds=T.map((t,j)=>[(t.avg[0]-c[0])**2+(t.avg[1]-c[1])**2+(t.avg[2]-c[2])**2,j]).sort((a,b)=>a[0]-b[0]).slice(0,K);
-      const left=i%grid.cols?out[i-1]:-1, up=i>=grid.cols?out[i-grid.cols]:-1;
-      const cand=ds.filter(x=>x[1]!==left&&x[1]!==up); const pool=cand.length?cand:ds;
-      out[i]=pool[Math.floor(r()*pool.length)][1];
+      const ds=T.map((t,j)=>[(t.avg[0]-c[0])**2+(t.avg[1]-c[1])**2+(t.avg[2]-c[2])**2,j]).sort((a,b)=>a[0]-b[0]).slice(0,K).map(x=>x[1]);
+      out[i]=pick(ds,i);
     }
   }
+  let u=0; for(const v of used) if(v) u++; state.lastUsed=u;
   return out;
 }
 
@@ -681,6 +700,7 @@ function preview(){
     const grid=render(S,scale,$('stage'));
     const pal=$('palette'); pal.innerHTML='';
     if(grid.pal) grid.pal.forEach(c=>{const i=document.createElement('i');i.style.background=`rgb(${c})`;pal.appendChild(i);});
+    if(state.tiles.length && !S.pixelOnly) $('tileInfo').textContent=`타일 ${state.tiles.length}개 · 지금 결과에 ${state.lastUsed}개 사용`;
     status(''); window.__lastRenderMs=performance.now()-t0;
   });
 }
@@ -703,7 +723,7 @@ $('exportPng').onclick=()=>{
 
 ['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'].forEach(id=>{
   $(id).addEventListener('input',()=>{
-    $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
+    $('spreadRow').style.display=$('placeMode').value!=='random'?'block':'none';
     syncNums();
     schedule();
   });
@@ -763,7 +783,7 @@ function currentSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id)
 function applySettings(o){
   SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; });
   if(o.seed) state.seed=o.seed;
-  $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
+  $('spreadRow').style.display=$('placeMode').value!=='random'?'block':'none';
   syncNums(); adjustMain();
 }
 function refreshPresetList(sel){
@@ -812,7 +832,7 @@ $('resetDefaults').onclick=async()=>{
 };
 (async function init(){
   loadSettings();
-  $('spreadRow').style.display=$('placeMode').value==='lum'?'block':'none';
+  $('spreadRow').style.display=$('placeMode').value!=='random'?'block':'none';
   syncNums();
   const savedMain=await dbGet('main'), savedCrop=await dbGet('crop'), savedTiles=await dbGet('tiles');
   if(savedMain) await setMain(savedMain,{save:false,crop:savedCrop||null}); else await loadDefaultMain();
