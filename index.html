@@ -57,6 +57,17 @@
   .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.h.ne{right:-7px;top:-7px;cursor:nesw-resize}
   .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}.h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
   #cropSize{font-variant-numeric:tabular-nums;opacity:.8}
+  /* A1 artboard */
+  button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+  #stageWrap{display:contents}
+  #stageWrap.board{display:block;position:relative;line-height:0;flex:none}
+  #stage.board{max-width:none;max-height:none}
+  #sel{position:absolute;outline:1.5px solid #2b7cff;cursor:move;display:none;touch-action:none}
+  #stageWrap.board #sel{display:block}
+  #sel .h{width:12px;height:12px;border-color:#2b7cff}
+  #sel .h.nw{left:-6px;top:-6px}#sel .h.ne{right:-6px;top:-6px}#sel .h.sw{left:-6px;bottom:-6px}#sel .h.se{right:-6px;bottom:-6px}
+  .warn{color:#b4471f}
+  input[type=color]{width:44px;height:30px;padding:2px;border:1px solid var(--line);border-radius:6px;background:#fff}
 </style>
 </head>
 <body>
@@ -122,12 +133,25 @@
 
   <section>
     <h2>3. 크기</h2>
-    <label>출력 가로 크기</label>
+    <button id="a1Btn" class="full" aria-pressed="false">A1 대지 고정</button>
+    <input type="checkbox" id="a1On" hidden>
+    <div id="a1Opts" style="display:none">
+      <label>대지 방향</label>
+      <select id="a1Orient"><option value="portrait">세로 · 594 × 841 mm</option><option value="landscape">가로 · 841 × 594 mm</option></select>
+      <label>대지 배경색</label>
+      <div class="row"><input type="color" id="boardBg" value="#ffffff"></div>
+      <label>모자이크 위치 (대지 왼쪽 위에서, mm)</label>
+      <div class="row"><span>X</span><input type="number" id="posX" value="0" step="any"><span>Y</span><input type="number" id="posY" value="0" step="any"></div>
+      <div class="row" style="margin-top:6px"><button id="fitContain" class="full">대지에 맞추기</button><button id="fitCover" class="full">대지 꽉 채우기</button></div>
+      <div class="row" style="margin-top:6px"><button id="alignCenter" class="full">가운데 정렬</button></div>
+      <div class="hint">미리보기에서 모자이크를 끌어서 옮기고, 모서리 핸들로 크기를 바꿔요(가장자리·가운데에 붙어요, Alt 누르면 안 붙음). 방향키 1mm, Shift+방향키 10mm. 대지 밖으로 나간 부분은 잘려요.</div>
+    </div>
+    <label id="outWLabel">출력 가로 크기</label>
     <div class="row">
       <input type="number" id="outW" value="3000" min="10" step="1">
       <select id="outUnit"><option value="px">px</option><option value="mm">mm</option></select>
     </div>
-    <label>해상도 (mm 계산용)</label>
+    <label>해상도 (ppi · 인쇄는 300 권장)</label>
     <div class="row"><input type="number" id="dpi" value="300" min="36" step="1"><span>dpi</span></div>
     <label>모자이크 한 칸 크기</label>
     <div class="row">
@@ -188,8 +212,10 @@
       <button id="resetDefaults" class="full">기본 이미지로 되돌리기</button>
     </div>
     <div class="row" style="margin-top:6px">
-      <button id="exportPng" class="primary full" disabled>PNG 저장 (원본 크기)</button>
+      <select id="exportFmt" style="width:auto"><option value="png">PNG</option><option value="jpg">JPG (최고 화질)</option></select>
+      <button id="exportPng" class="primary full" disabled>저장 (원본 크기)</button>
     </div>
+    <div class="hint">저장 파일에 해상도(ppi)가 기록돼서 포토샵·인디자인에서 바로 실제 크기로 열려요. 저장할 때는 타일을 고해상도 원본으로 다시 그려요. A1 300ppi는 크기가 커서 Chrome을 권장해요.</div>
     <label class="check"><input type="checkbox" id="zoom"> 미리보기 실제 크기로 보기</label>
     <div class="hint">미리보기는 빠르게 보이도록 줄여서 그리고, 저장할 때 설정한 크기 그대로 다시 그려요.</div>
     <div class="hint">바꾼 메인 이미지·트리밍·타일·설정은 이 브라우저에 저장돼서 새로고침해도 그대로예요.</div>
@@ -197,7 +223,7 @@
 </aside>
 
 <main id="main">
-  <canvas id="stage"></canvas>
+  <div id="stageWrap"><canvas id="stage"></canvas><div id="sel"><i class="h nw" data-h="nw"></i><i class="h ne" data-h="ne"></i><i class="h sw" data-h="sw"></i><i class="h se" data-h="se"></i></div></div>
   <div id="empty">메인 이미지를 선택하거나 여기에 끌어다 놓으세요.</div>
 </main>
 <div id="status"></div>
@@ -238,8 +264,11 @@
 <script src="defaults/defaults.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const TILE_RES = 128;           // stored tile thumbnail size
+const TILE_RES = 128;           // in-memory tile thumbnail size (preview + matching)
+const TILE_HI = 1024;           // stored tile size, used when saving at full size (1024px ≈ 87mm at 300ppi)
 const PREVIEW_MAX_PX = 2400;    // longest side of preview render
+const A1_MM = [594, 841];       // A1 portrait, mm
+const MAX_CANVAS_AREA = 268e6, MAX_CANVAS_SIDE = 32767;  // Chrome limits
 
 const state = {
   main: null,        // HTMLCanvasElement of main image
@@ -284,9 +313,11 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
-function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
+// cell size always starts at the default 40px on reload (presets can still set it)
+const NOT_RESTORED=['cell','cellUnit'];
+function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)||NOT_RESTORED.includes(id)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
 function applyMain(){
   const o=state.orig, cr=state.crop;
@@ -408,24 +439,44 @@ mainEl.addEventListener('dragleave',()=>mainEl.classList.remove('drag'));
 mainEl.addEventListener('drop',e=>{e.preventDefault();mainEl.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)setMain(f).catch(()=>alert('이미지로 읽을 수 없는 파일이에요: '+f.name));});
 
 /* ---------- tiles ---------- */
-function makeTile(src){
-  const c=document.createElement('canvas'); c.width=c.height=TILE_RES;
-  const x=c.getContext('2d',{willReadFrequently:true});
-  const w=src.width,h=src.height,s=Math.min(w,h);
-  x.imageSmoothingQuality='high';
-  x.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,TILE_RES,TILE_RES);
-  const d=x.getImageData(0,0,TILE_RES,TILE_RES).data;
+// downscale the centre square of `src` to s×s in halving steps, so big photos shrink without aliasing
+function squareHQ(src,s){
+  const w=src.width,h=src.height,m=Math.min(w,h);
+  let cur=src, sx=(w-m)/2, sy=(h-m)/2, sw=m;
+  while(sw/2>=s*1.5){
+    const n=Math.round(sw/2), c=document.createElement('canvas'); c.width=c.height=n;
+    const x=c.getContext('2d'); x.imageSmoothingQuality='high'; x.drawImage(cur,sx,sy,sw,sw,0,0,n,n);
+    cur=c; sx=sy=0; sw=n;
+  }
+  const c=document.createElement('canvas'); c.width=c.height=s;
+  const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high';
+  x.drawImage(cur,sx,sy,sw,sw,0,0,s,s);
+  return c;
+}
+function makeTile(src,hi){
+  const c=squareHQ(src,TILE_RES);
+  const d=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,TILE_RES,TILE_RES).data;
   let r=0,g=0,b=0; for(let i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];b+=d[i+2];}
   const n=d.length/4;
-  return {canvas:c, data:d, avg:[r/n,g/n,b/n]};
+  return {canvas:c, data:d, avg:[r/n,g/n,b/n], hi, res:Math.min(src.width,src.height)};
 }
-// shrink a picked image to a 256px centre square (JPEG) so hundreds of tiles stay light to keep between visits
+// store a picked image as a centre square up to 1024px (high-quality JPEG); full-size saves redraw tiles from this
 async function toTileBlob(src){
-  const c=document.createElement('canvas'); c.width=c.height=256;
-  const w=src.width,h=src.height,s=Math.min(w,h), x=c.getContext('2d');
-  x.fillStyle='#fff'; x.fillRect(0,0,256,256);  // transparent PNG areas → white, not black
-  x.imageSmoothingQuality='high'; x.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,256,256);
-  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+  const s=Math.min(TILE_HI,src.width,src.height);
+  const c=document.createElement('canvas'); c.width=c.height=s;
+  const x=c.getContext('2d');
+  x.fillStyle='#fff'; x.fillRect(0,0,s,s);  // transparent PNG areas → white, not black
+  x.drawImage(squareHQ(src,s),0,0);
+  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+}
+// full-resolution s×s pixels of tile j, for the final save
+async function hiTileData(j,s){
+  const t=state.tiles[j];
+  let src=t.canvas, bmp=null;
+  if(t.hi){ try{ bmp=await loadBitmap(t.hi); src=bmp; }catch(e){} }
+  const d=squareHQ(src,s).getContext('2d').getImageData(0,0,s,s).data;
+  if(bmp&&bmp.close) bmp.close();
+  return {data:d,size:s};
 }
 async function addTiles(files,{replace=false}={}){
   // decide by trying to decode, not by extension (files without ".png" etc. still work)
@@ -435,7 +486,7 @@ async function addTiles(files,{replace=false}={}){
   let done=0;
   for(const f of files){
     try{ const b=await loadBitmap(f); const blob=await toTileBlob(b); if(b.close) b.close();
-         const bb=await loadBitmap(blob); tiles.push(makeTile(bb)); blobs.push(blob); }catch(e){}
+         const bb=await loadBitmap(blob); tiles.push(makeTile(bb,blob)); if(bb.close) bb.close(); blobs.push(blob); }catch(e){}
     done++; if(done%10===0) status(`타일 불러오는 중… ${done}/${files.length}`);
   }
   if(!tiles.length){ status(''); alert('이미지로 읽을 수 있는 파일이 없었어요.'); return; }
@@ -446,7 +497,9 @@ async function addTiles(files,{replace=false}={}){
 }
 async function loadTileBlobs(blobs){
   const tiles=[];
-  for(const b of blobs){ try{ const bb=await loadBitmap(b); tiles.push(makeTile(bb)); }catch(e){} }
+  let k=0;
+  for(const b of blobs){ try{ const bb=await loadBitmap(b); tiles.push(makeTile(bb,b)); if(bb.close) bb.close(); }catch(e){}
+    if(++k%25===0) status(`타일 불러오는 중… ${k}/${blobs.length}`); }
   state.tiles=tiles; state.tileBlobs=blobs;
 }
 function updateTileInfo(){
@@ -512,7 +565,21 @@ function settings(){
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
+    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value),
   };
+}
+const hexRgb=h=>{ const v=parseInt((h||'#ffffff').slice(1),16); return [v>>16&255,v>>8&255,v&255]; };
+const mmToPx=(mm,dpi)=>mm/25.4*dpi, pxToMm=(px,dpi)=>px/dpi*25.4;
+// A1 board size in mm and px
+function boardOf(S){
+  const [a,b]=S.orient==='landscape'?[A1_MM[1],A1_MM[0]]:A1_MM;
+  return {Wmm:a,Hmm:b,W:Math.round(mmToPx(a,S.dpi)),H:Math.round(mmToPx(b,S.dpi))};
+}
+// mosaic grid and its real size in px (whole cells)
+function mosaicOf(S){
+  const m=state.main, H=Math.round(S.W*m.height/m.width);
+  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell));
+  return {cols,rows,w:cols*S.cell,h:rows*S.cell};
 }
 // average colour of each grid cell; `img` is cover-fitted to the grid's aspect so a differently sized colour image still lines up
 function sampleGrid(img,cols,rows){
@@ -618,33 +685,40 @@ function assignTiles(grid,S){
 }
 
 /* ---------- render ---------- */
-function render(S,scale,target){
-  const grid=buildGrid(S);
+// opt.board: {W,H,ox,oy} in output px — draw the mosaic at (ox,oy) on a W×H board, clipping what falls outside
+// opt.tileData(j,s): returns {data,size>=s} for tile j; defaults to the in-memory thumbnails
+function render(S,scale,target,opt={}){
+  const grid=opt.grid||buildGrid(S);
   const {cols,rows,cellColors}=grid;
   const cellF=S.cell*scale;
-  const W=Math.round(cols*cellF), H=Math.round(rows*cellF);
+  const B=opt.board;
+  const W=B?B.W:Math.round(cols*cellF), H=B?B.H:Math.round(rows*cellF), ox=B?B.ox:0, oy=B?B.oy:0;
   target.width=W; target.height=H;
   const ctx=target.getContext('2d');
   const gap=Math.round(S.gap*scale);
   const useTiles=state.tiles.length && !S.pixelOnly;
-  const tileIdx=useTiles?assignTiles(grid,S):null;
+  const tileIdx=useTiles?(opt.tileIdx||assignTiles(grid,S)):null;
   const img=ctx.createImageData(W,H); const out=img.data;
-  // background white for gaps
-  if(gap>0) for(let i=0;i<out.length;i+=4){out[i]=out[i+1]=out[i+2]=255;out[i+3]=255;}
+  // background (board colour, or white behind gaps)
+  const bg=opt.bg||[255,255,255];
+  if(B||gap>0) for(let i=0;i<out.length;i+=4){out[i]=bg[0];out[i+1]=bg[1];out[i+2]=bg[2];out[i+3]=255;}
   // per-size resampled tiles cache
   const cache=new Map();
-  const tileAt=(j,s)=>{ const key=j+'_'+s; let v=cache.get(key); if(!v){ const c=document.createElement('canvas'); c.width=c.height=s; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(state.tiles[j].canvas,0,0,s,s); v=x.getImageData(0,0,s,s).data; cache.set(key,v);} return v; };
+  const tileAt=opt.tileData||((j,s)=>{ const key=j+'_'+s; let v=cache.get(key); if(!v){ v={data:squareHQ(state.tiles[j].canvas,s).getContext('2d').getImageData(0,0,s,s).data,size:s}; cache.set(key,v);} return v; });
   for(let gy=0;gy<rows;gy++){
     const y0=Math.round(gy*cellF), y1=Math.round((gy+1)*cellF)-gap;
+    if(oy+y1<=0||oy+y0>=H) continue;
     for(let gx=0;gx<cols;gx++){
       const x0=Math.round(gx*cellF), x1=Math.round((gx+1)*cellF)-gap;
+      if(ox+x1<=0||ox+x0>=W) continue;
       const i=gy*cols+gx, c=cellColors[i], tc=grid.tintColors[i];
       const w=x1-x0, h=y1-y0; if(w<=0||h<=0) continue;
+      const xa=Math.max(0,-ox-x0), xb=Math.min(w,W-ox-x0);   // visible columns of this cell
       if(!useTiles){
-        for(let y=y0;y<y1;y++){ let p=(y*W+x0)*4; for(let x=x0;x<x1;x++,p+=4){out[p]=tc[0];out[p+1]=tc[1];out[p+2]=tc[2];out[p+3]=255;} }
+        for(let y=0;y<h;y++){ const Y=oy+y0+y; if(Y<0||Y>=H) continue; let p=(Y*W+ox+x0+xa)*4; for(let x=xa;x<xb;x++,p+=4){out[p]=tc[0];out[p+1]=tc[1];out[p+2]=tc[2];out[p+3]=255;} }
         continue;
       }
-      const t=state.tiles[tileIdx[i]], s=Math.max(w,h), td=tileAt(tileIdx[i],s);
+      const t=state.tiles[tileIdx[i]], tt=tileAt(tileIdx[i],Math.max(w,h)), td=tt.data, s=tt.size;
       // colour match: shift tile mean to target (keeps detail) then blend toward flat colour
       const a=S.tint, keep=S.detail;
       // brightness correction: pull the photo's own brightness toward the cell's (darken with multiply, brighten with screen),
@@ -660,8 +734,9 @@ function render(S,scale,target){
       const av=[lut[Math.round(t.avg[0])],lut[Math.round(t.avg[1])],lut[Math.round(t.avg[2])]];
       const sh=[tc[0]-av[0],tc[1]-av[1],tc[2]-av[2]];
       for(let y=0;y<h;y++){
-        let p=((y0+y)*W+x0)*4, q=(y*s)*4;
-        for(let x=0;x<w;x++,p+=4,q+=4){
+        const Y=oy+y0+y; if(Y<0||Y>=H) continue;
+        let p=(Y*W+ox+x0+xa)*4, q=(y*s+xa)*4;
+        for(let x=xa;x<xb;x++,p+=4,q+=4){
           for(let k=0;k<3;k++){
             const orig=lut[td[q+k]];
             const shifted=orig+sh[k];                          // detail kept, mean matched
@@ -680,48 +755,254 @@ function render(S,scale,target){
 
 function updateStats(){
   if(!state.main){ $('stats').textContent=''; return; }
-  const S=settings();
-  const H=Math.round(S.W*state.main.height/state.main.width);
-  const cols=Math.max(1,Math.round(S.W/S.cell)), rows=Math.max(1,Math.round(H/S.cell));
-  const mm=v=>(v/S.dpi*25.4).toFixed(1);
-  $('stats').innerHTML=`출력 ${Math.round(cols*S.cell)} × ${Math.round(rows*S.cell)} px (${mm(cols*S.cell)} × ${mm(rows*S.cell)} mm @${S.dpi}dpi)<br>칸 ${S.cell.toFixed(1)} px · ${cols} × ${rows} = ${(cols*rows).toLocaleString()}칸`;
+  const S=settings(), M=mosaicOf(S);
+  const mm=v=>pxToMm(v,S.dpi).toFixed(1);
+  let html='';
+  if(S.a1){
+    const B=boardOf(S);
+    html+=`대지 A1 ${S.orient==='landscape'?'가로':'세로'} ${B.Wmm} × ${B.Hmm} mm = ${B.W.toLocaleString()} × ${B.H.toLocaleString()} px @${S.dpi}ppi<br>모자이크 ${mm(M.w)} × ${mm(M.h)} mm`;
+    if(B.W*B.H>MAX_CANVAS_AREA||Math.max(B.W,B.H)>MAX_CANVAS_SIDE) html+=`<br><span class="warn">이 해상도는 브라우저 한도를 넘어 저장할 수 없어요. ppi를 낮춰주세요.</span>`;
+  } else html+=`출력 ${Math.round(M.w)} × ${Math.round(M.h)} px (${mm(M.w)} × ${mm(M.h)} mm @${S.dpi}ppi)`;
+  html+=`<br>칸 ${S.cell.toFixed(1)} px (${mm(S.cell)} mm) · ${M.cols} × ${M.rows} = ${(M.cols*M.rows).toLocaleString()}칸`;
+  if(state.tiles.length && !S.pixelOnly){
+    const need=Math.ceil(S.cell), low=state.tiles.filter(t=>t.res<need).length;
+    html+= low ? `<br><span class="warn">타일 ${low}개는 원본이 칸(${need}px)보다 작아 흐릿할 수 있어요. 큰 원본으로 다시 불러오면 최대 ${TILE_HI}px로 저장돼요.</span>`
+               : `<br>타일 화질 충분 · 칸 ${need}px ≤ 타일 원본 ${Math.min(...state.tiles.map(t=>t.res))}px 이상`;
+  }
+  $('stats').innerHTML=html;
 }
 
 let timer=null;
-function schedule(){ clearTimeout(timer); updateStats(); saveSettings(); timer=setTimeout(preview,180); }
+// full: rebuild the mosaic; otherwise (A1 move only) just re-place the cached preview on the board
+function schedule(){ clearTimeout(timer); state.needFull=true; syncA1UI(); updateStats(); saveSettings(); timer=setTimeout(preview,180); }
+function schedulePos(){ clearTimeout(timer); saveSettings(); timer=setTimeout(preview,30); }
 function preview(){
   if(!state.main) return;
   const S=settings();
+  if(S.a1){ previewBoard(S); return; }
+  state.pv=null;
   const H=S.W*state.main.height/state.main.width;
   const scale=$('zoom').checked?1:Math.min(1,PREVIEW_MAX_PX/Math.max(S.W,H));
   status('그리는 중…');
   requestAnimationFrame(()=>{
     const t0=performance.now();
     const grid=render(S,scale,$('stage'));
-    const pal=$('palette'); pal.innerHTML='';
-    if(grid.pal) grid.pal.forEach(c=>{const i=document.createElement('i');i.style.background=`rgb(${c})`;pal.appendChild(i);});
-    if(state.tiles.length && !S.pixelOnly) $('tileInfo').textContent=`타일 ${state.tiles.length}개 · 지금 결과에 ${state.lastUsed}개 사용`;
+    afterRender(grid,S);
     status(''); window.__lastRenderMs=performance.now()-t0;
   });
 }
+function afterRender(grid,S){
+  const pal=$('palette'); pal.innerHTML='';
+  if(grid.pal) grid.pal.forEach(c=>{const i=document.createElement('i');i.style.background=`rgb(${c})`;pal.appendChild(i);});
+  if(state.tiles.length && !S.pixelOnly) $('tileInfo').textContent=`타일 ${state.tiles.length}개 · 지금 결과에 ${state.lastUsed}개 사용`;
+}
 
-$('exportPng').onclick=()=>{
-  if(!state.main) return;
+/* ---------- A1 board ---------- */
+// preview: the mosaic is rendered once into a cache canvas, then placed on the board; moving only re-places it
+function previewBoard(S){
+  const B=boardOf(S), M=mosaicOf(S);
+  const scale=$('zoom').checked?1:Math.min(1,PREVIEW_MAX_PX/Math.max(B.W,B.H));
+  const full=state.needFull||!state.pv||state.pv.scale!==scale;
+  state.needFull=false;
+  const place=()=>{
+    state.pv.Bw=B.Wmm; state.pv.Bh=B.Hmm; state.pv.bgHex=$('boardBg').value;
+    state.pv.mw=pxToMm(M.w,S.dpi); state.pv.mh=pxToMm(M.h,S.dpi); state.pv.ppmm=scale*S.dpi/25.4;
+    const st=$('stage'); st.width=Math.round(B.W*scale); st.height=Math.round(B.H*scale);
+    fitStage(); composite({x:S.posX,y:S.posY,w:state.pv.mw,h:state.pv.mh});
+  };
+  if(!full){ place(); return; }
+  status('그리는 중…');
+  requestAnimationFrame(()=>{
+    const t0=performance.now();
+    const cache=document.createElement('canvas');
+    const grid=render(S,scale,cache,{bg:S.bg});
+    state.pv={cache,scale};
+    place(); afterRender(grid,S);
+    status(''); window.__lastRenderMs=performance.now()-t0;
+  });
+}
+// r: mosaic rect on the board in mm
+function composite(r){
+  const pv=state.pv; if(!pv) return;
+  const st=$('stage'), x=st.getContext('2d'), k=pv.ppmm;
+  x.fillStyle=pv.bgHex; x.fillRect(0,0,st.width,st.height);
+  x.imageSmoothingQuality='high';
+  x.drawImage(pv.cache,Math.round(r.x*k),Math.round(r.y*k),r.w*k,r.h*k);
+  const s=$('sel').style;
+  s.left=r.x/pv.Bw*100+'%'; s.top=r.y/pv.Bh*100+'%'; s.width=r.w/pv.Bw*100+'%'; s.height=r.h/pv.Bh*100+'%';
+}
+// show the whole board in the preview area (or at preview pixel size when "실제 크기" is on)
+function fitStage(){
+  const st=$('stage');
+  if(!$('a1On').checked){ st.style.width=st.style.height=''; return; }
+  let w,h;
+  if($('zoom').checked){ w=st.width; h=st.height; }
+  else { const m=$('main'), aw=m.clientWidth-56, ah=m.clientHeight-56, a=st.width/st.height;
+         w=Math.min(aw,ah*a); h=w/a; }
+  st.style.width=Math.round(w)+'px'; st.style.height=Math.round(h)+'px';
+}
+addEventListener('resize',()=>{ if($('a1On').checked) fitStage(); });
+function syncA1UI(){
+  const on=$('a1On').checked;
+  $('a1Btn').setAttribute('aria-pressed',on);
+  $('a1Btn').textContent=on?'A1 대지 고정됨 · 끄기':'A1 대지 고정';
+  $('a1Opts').style.display=on?'block':'none';
+  $('outWLabel').textContent=on?'모자이크 가로 크기 (대지 안)':'출력 가로 크기';
+  $('stageWrap').classList.toggle('board',on); $('stage').classList.toggle('board',on);
+  if(!on) fitStage();
+}
+const round1=v=>Math.round(v*10)/10;
+function setMosaicWidthMm(wmm){
   const S=settings();
-  status('원본 크기로 그리는 중…');
-  setTimeout(()=>{
+  $('outW').value = $('outUnit').value==='mm' ? round1(wmm) : Math.round(mmToPx(wmm,S.dpi));
+}
+function centerMosaic(){
+  if(!state.main) return;
+  const S=settings(), B=boardOf(S), M=mosaicOf(S);
+  $('posX').value=round1((B.Wmm-pxToMm(M.w,S.dpi))/2); $('posY').value=round1((B.Hmm-pxToMm(M.h,S.dpi))/2);
+}
+// contain: whole mosaic inside the board; cover: board fully covered (edges cropped). Snapped to whole cells.
+function fitBoard(mode){
+  if(!state.main) return;
+  const S=settings(), B=boardOf(S);
+  const fits=c=>{ const M=mosaicOf({...S,W:c*S.cell}); return M.w<=B.W+0.5 && M.h<=B.H+0.5; };
+  const covers=c=>{ const M=mosaicOf({...S,W:c*S.cell}); return M.w>=B.W-0.5 && M.h>=B.H-0.5; };
+  let c=Math.max(1,Math.round(B.W/S.cell));
+  if(mode==='cover'){ while(c>1&&covers(c-1)) c--; while(!covers(c)) c++; }
+  else { while(!fits(c)&&c>1) c--; while(fits(c+1)) c++; }
+  setMosaicWidthMm(pxToMm(c*S.cell,S.dpi));
+  centerMosaic();
+}
+$('a1Btn').onclick=()=>{
+  const on=!$('a1On').checked; $('a1On').checked=on;
+  if(on && state.main){
+    const dpi=+$('dpi').value||300;
+    if($('outUnit').value==='px'){ $('outW').value=round1(pxToMm(+$('outW').value,dpi)); $('outUnit').value='mm'; }
+    const S=settings(), B=boardOf(S), M=mosaicOf(S);
+    if(M.w>B.W+0.5||M.h>B.H+0.5) fitBoard('contain'); else centerMosaic();
+  }
+  syncNums(); schedule();
+};
+$('a1Orient').addEventListener('input',()=>{
+  const S=settings(), B=boardOf(S), M=mosaicOf(S);
+  if(M.w>B.W+0.5||M.h>B.H+0.5) fitBoard('contain'); else centerMosaic();
+  schedule();
+});
+$('fitContain').onclick=()=>{ fitBoard('contain'); schedule(); };
+$('fitCover').onclick=()=>{ fitBoard('cover'); schedule(); };
+$('alignCenter').onclick=()=>{ centerMosaic(); schedulePos(); };
+['posX','posY'].forEach(id=>$(id).addEventListener('input',schedulePos));
+
+// drag to move, corner handles to resize (aspect kept)
+$('sel').addEventListener('pointerdown',e=>{
+  const pv=state.pv; if(!pv) return;
+  e.preventDefault();
+  const k=pv.Bw/$('stage').clientWidth;           // mm per screen px
+  const h=e.target.dataset.h||'move';
+  const start={x:+$('posX').value||0,y:+$('posY').value||0,w:pv.mw,h:pv.mh}, a=start.w/start.h;
+  const px=e.clientX, py=e.clientY, SNAP=6*k;
+  e.target.setPointerCapture(e.pointerId);
+  let cur={...start};
+  const snap1=(v,size,total)=>{ for(const t of [0,(total-size)/2,total-size]) if(Math.abs(v-t)<SNAP) return t; return v; };
+  const move=ev=>{
+    const dx=(ev.clientX-px)*k, dy=(ev.clientY-py)*k;
+    if(h==='move'){
+      cur.x=start.x+dx; cur.y=start.y+dy;
+      if(!ev.altKey){ cur.x=snap1(cur.x,cur.w,pv.Bw); cur.y=snap1(cur.y,cur.h,pv.Bh); }
+    } else {
+      const ax=h.includes('w')?start.x+start.w:start.x, ay=h.includes('n')?start.y+start.h:start.y;
+      const cx=h.includes('w')?start.x+dx:start.x+start.w+dx, cy=h.includes('n')?start.y+dy:start.y+start.h+dy;
+      let nw=Math.max(Math.abs(cx-ax),Math.abs(cy-ay)*a,20);
+      cur={x:h.includes('w')?ax-nw:ax, y:h.includes('n')?ay-nw/a:ay, w:nw, h:nw/a};
+    }
+    composite(cur);
+  };
+  const up=()=>{
+    removeEventListener('pointermove',move); removeEventListener('pointerup',up);
+    $('posX').value=round1(cur.x); $('posY').value=round1(cur.y);
+    if(h==='move') schedulePos();
+    else {
+      setMosaicWidthMm(cur.w);
+      // keep the anchored corner in place after snapping to whole cells
+      const S=settings(), M=mosaicOf(S), nw=pxToMm(M.w,S.dpi), nh=pxToMm(M.h,S.dpi);
+      if(h.includes('w')) $('posX').value=round1(cur.x+cur.w-nw);
+      if(h.includes('n')) $('posY').value=round1(cur.y+cur.h-nh);
+      syncNums(); schedule();
+    }
+  };
+  addEventListener('pointermove',move); addEventListener('pointerup',up);
+});
+addEventListener('keydown',e=>{
+  if(!$('a1On').checked||!state.pv||$('cropModal').classList.contains('open')) return;
+  const tag=(document.activeElement||{}).tagName; if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA') return;
+  const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]; if(!d) return;
+  e.preventDefault(); const st=e.shiftKey?10:1;
+  $('posX').value=round1((+$('posX').value||0)+d[0]*st); $('posY').value=round1((+$('posY').value||0)+d[1]*st);
+  schedulePos();
+});
+
+/* ---------- save at full size ---------- */
+const CRC_T=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+const crc32=b=>{ let c=0xFFFFFFFF; for(const v of b) c=CRC_T[(c^v)&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+// write the ppi into the file so print/layout apps open it at its real size
+async function withDpi(blob,fmt,dpi){
+  try{
+    if(fmt==='png'){
+      const head=new Uint8Array(await blob.slice(0,256).arrayBuffer());
+      if(new TextDecoder().decode(head).includes('pHYs')) return blob;
+      const ppm=Math.round(dpi/0.0254), ch=new Uint8Array(21), dv=new DataView(ch.buffer);
+      dv.setUint32(0,9); ch.set([112,72,89,115],4); dv.setUint32(8,ppm); dv.setUint32(12,ppm); ch[16]=1;
+      dv.setUint32(17,crc32(ch.subarray(4,17)));
+      return new Blob([blob.slice(0,33),ch,blob.slice(33)],{type:'image/png'});   // right after IHDR
+    }
+    const d=Math.round(dpi), head=new Uint8Array(await blob.slice(0,20).arrayBuffer());
+    if(head[2]===0xFF&&head[3]===0xE0&&String.fromCharCode(...head.subarray(6,10))==='JFIF'){
+      head[13]=1; head[14]=d>>8; head[15]=d&255; head[16]=d>>8; head[17]=d&255;
+      return new Blob([head,blob.slice(20)],{type:'image/jpeg'});
+    }
+    const app0=new Uint8Array([0xFF,0xE0,0,16,74,70,73,70,0,1,1,1,d>>8,d&255,d>>8,d&255,0,0]);
+    return new Blob([blob.slice(0,2),app0,blob.slice(2)],{type:'image/jpeg'});
+  }catch(e){ return blob; }
+}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+$('exportPng').onclick=async()=>{
+  if(!state.main) return;
+  const S=settings(), fmt=$('exportFmt').value, btn=$('exportPng');
+  const B=S.a1?boardOf(S):null, M=mosaicOf(S);
+  const W=B?B.W:Math.round(M.w), H=B?B.H:Math.round(M.h);
+  if(W*H>MAX_CANVAS_AREA||Math.max(W,H)>MAX_CANVAS_SIDE){ alert(`${W} × ${H} px는 브라우저가 그릴 수 있는 크기를 넘어요. ppi나 출력 크기를 줄여주세요.`); return; }
+  btn.disabled=true;
+  try{
+    status('원본 크기로 준비 중…'); await tick();
+    const grid=buildGrid(S);
+    const useTiles=state.tiles.length && !S.pixelOnly;
+    const tileIdx=useTiles?assignTiles(grid,S):null;
+    let tileData=null;
+    if(useTiles){
+      // decode each used tile once from its high-res original, at the exact cell size
+      const s=Math.ceil(S.cell), used=[...new Set(tileIdx)], map=new Map();
+      for(let n=0;n<used.length;n++){
+        map.set(used[n],await hiTileData(used[n],s));
+        if(n%10===0){ status(`고해상도 타일 준비 중… ${n}/${used.length}`); await tick(); }
+      }
+      tileData=j=>map.get(j);
+    }
+    status(`${W.toLocaleString()} × ${H.toLocaleString()} px 그리는 중…`); await tick();
     const c=document.createElement('canvas');
-    try{ render(S,1,c); }catch(e){ status(''); alert('이미지가 너무 커서 그릴 수 없어요. 출력 크기를 줄여주세요.'); return; }
-    c.toBlob(b=>{
-      if(!b){ status(''); alert('저장 실패: 출력 크기가 브라우저 한도를 넘었어요.'); return; }
-      const a=document.createElement('a'); a.href=URL.createObjectURL(b);
-      a.download=`mosaic_${c.width}x${c.height}.png`; a.click();
-      setTimeout(()=>URL.revokeObjectURL(a.href),5000); status('');
-    },'image/png');
-  },30);
+    render(S,1,c,{grid,tileIdx,tileData,bg:S.bg,board:B?{W,H,ox:Math.round(mmToPx(S.posX,S.dpi)),oy:Math.round(mmToPx(S.posY,S.dpi))}:null});
+    status(`${fmt.toUpperCase()} 파일로 만드는 중… (A1은 시간이 좀 걸려요)`); await tick();
+    let b=await new Promise(r=>c.toBlob(r,fmt==='png'?'image/png':'image/jpeg',0.95));
+    c.width=c.height=1;  // free memory
+    if(!b) throw new Error('toBlob');
+    b=await withDpi(b,fmt,S.dpi);
+    const a=document.createElement('a'); a.href=URL.createObjectURL(b);
+    a.download=`mosaic_${B?'A1_':''}${S.dpi}ppi_${W}x${H}.${fmt}`; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  }catch(e){ console.error(e); alert('저장 실패: 크기가 브라우저 한도를 넘었거나 메모리가 부족해요. ppi나 출력 크기를 줄여주세요.'); }
+  finally{ status(''); btn.disabled=false; }
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     $('spreadRow').style.display=$('placeMode').value!=='random'?'block':'none';
     syncNums();
@@ -729,6 +1010,7 @@ $('exportPng').onclick=()=>{
   });
 });
 $('zoom').onchange=()=>{ $('stage').classList.toggle('zoom',$('zoom').checked); schedule(); };
+$('exportFmt').onchange=saveSettings;
 $('shuffle').onclick=()=>{ state.seed=(Math.random()*1e9)|0; schedule(); };
 $('render').onclick=preview;
 
@@ -842,7 +1124,7 @@ $('resetDefaults').onclick=async()=>{
 })();
 
 // hooks for testing
-window.__mosaic={state,makeTile,schedule,settings,applyMain,openCrop,crop};
+window.__mosaic={state,makeTile,schedule,settings,applyMain,openCrop,crop,setMain,addTiles,render,boardOf,mosaicOf,withDpi};
 </script>
 </body>
 </html>
