@@ -285,10 +285,29 @@ const toPx = (v,unit,dpi) => unit==='mm' ? v/25.4*dpi : v;
 // draw onto white so transparent parts of PNGs don't turn black
 function flatten(c,img){ const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0); }
 async function loadBitmap(file){
+  if(/svg/i.test(file.type||'') || /\.svg$/i.test(file.name||'')) return await loadSvg(file);
   try { return await createImageBitmap(file); }
   catch(e){
     return await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=rej; im.src=URL.createObjectURL(file); });
   }
+}
+
+// SVG: browsers size it by its width/height in CSS px (mm at 96 dpi), which shrinks e.g. a 300 dpi bitmap SVG
+// to a third. Draw it at its real pixel size (viewBox) instead, capped at SVG_MAX on the long side.
+const SVG_MAX=8192;
+async function loadSvg(file){
+  const doc=new DOMParser().parseFromString(await file.text(),'image/svg+xml');
+  const vb=(doc.documentElement.getAttribute('viewBox')||'').trim().split(/[\s,]+/).map(Number);
+  const url=URL.createObjectURL(new Blob([file],{type:'image/svg+xml'}));  // files without a type won't load as SVG
+  try{
+    const im=await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url; });
+    let w=im.naturalWidth||300, h=im.naturalHeight||150;
+    if(vb.length===4 && vb[2]>0 && vb[3]>0){ const k=Math.max(vb[2]/w, vb[3]/h, 1); w*=k; h*=k; }  // never smaller than the CSS size
+    const s=Math.min(1,SVG_MAX/Math.max(w,h));
+    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(w*s)); c.height=Math.max(1,Math.round(h*s));
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
 }
 
 /* ---------- main image ---------- */
