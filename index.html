@@ -67,6 +67,10 @@
   #sel .h{width:12px;height:12px;border-color:#2b7cff}
   #sel .h.nw{left:-6px;top:-6px}#sel .h.ne{right:-6px;top:-6px}#sel .h.sw{left:-6px;bottom:-6px}#sel .h.se{right:-6px;bottom:-6px}
   .warn{color:#b4471f}
+  #qc{position:fixed;inset:0;background:rgba(20,20,18,.92);display:none;flex-direction:column;z-index:11}
+  #qc.open{display:flex}
+  #qcView{flex:1;overflow:auto;display:flex;padding:12px}
+  #qcCanvas{margin:auto;image-rendering:pixelated;background:#fff}
   input[type=color]{width:44px;height:30px;padding:2px;border:1px solid var(--line);border-radius:6px;background:#fff}
 </style>
 </head>
@@ -215,6 +219,8 @@
       <select id="exportFmt" style="width:auto"><option value="png">PNG</option><option value="jpg">JPG (최고 화질)</option><option value="svg">SVG (칸마다 따로)</option></select>
       <button id="exportPng" class="primary full" disabled>저장 (원본 크기)</button>
     </div>
+    <label class="check"><input type="checkbox" id="sharpen" checked> 인쇄용 선명하게 (줄어든 타일 사진 샤프닝)</label>
+    <div class="row" style="margin-top:6px"><button id="qcBtn" class="full" disabled>인쇄 화질 확인 (저장 파일 그대로 확대)</button></div>
     <div class="hint">저장 파일에 해상도(ppi)가 기록돼서 포토샵·인디자인에서 바로 실제 크기로 열려요. 저장할 때는 타일을 고해상도 원본으로 다시 그려요. A1 300ppi는 크기가 커서 Chrome을 권장해요.</div>
     <div class="hint">SVG는 칸 하나하나가 따로 된 이미지(색 박스는 사각형 도형)라 일러스트레이터에서 칸을 골라 옮기거나 바꿀 수 있어요. 실제 크기(mm)로 열려요.</div>
     <label class="check"><input type="checkbox" id="zoom"> 미리보기 실제 크기로 보기</label>
@@ -228,6 +234,17 @@
   <div id="empty">메인 이미지를 선택하거나 여기에 끌어다 놓으세요.</div>
 </main>
 <div id="status"></div>
+
+<div id="qc">
+  <div class="cropbar">
+    <strong>인쇄 화질 확인</strong>
+    <span id="qcInfo" style="opacity:.85"></span>
+    <span class="sp"></span>
+    <button id="qcMove">다른 곳 보기</button>
+    <button id="qcClose">닫기</button>
+  </div>
+  <div id="qcView"><canvas id="qcCanvas"></canvas></div>
+</div>
 
 <div id="cropModal">
   <div class="cropbar">
@@ -333,7 +350,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -353,7 +370,7 @@ function applyMain(){
   $('mainThumb').src = state.main.toDataURL('image/jpeg',.7);
   $('mainThumb').style.display='block';
   $('empty').style.display='none';
-  $('exportPng').disabled=false;
+  $('exportPng').disabled=false; $('qcBtn').disabled=false;
   schedule();
 }
 
@@ -487,16 +504,43 @@ async function toTileBlob(src){
   const x=c.getContext('2d');
   x.fillStyle='#fff'; x.fillRect(0,0,s,s);  // transparent PNG areas → white, not black
   x.drawImage(squareHQ(src,s),0,0);
-  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+  return await new Promise(r=>c.toBlob(r,'image/jpeg',0.95));
+}
+// unsharp mask (3×3 gaussian) — restores the crispness lost when a photo is shrunk to a small cell
+function sharpen(d,s,amount){
+  const src=new Uint8ClampedArray(d);
+  for(let y=0;y<s;y++){
+    const y0=Math.max(0,y-1), y2=Math.min(s-1,y+1);
+    for(let x=0;x<s;x++){
+      const x0=Math.max(0,x-1), x2=Math.min(s-1,x+1), p=(y*s+x)*4;
+      for(let k=0;k<3;k++){
+        const g=(c,r)=>src[(r*s+c)*4+k];
+        const blur=(g(x0,y0)+2*g(x,y0)+g(x2,y0)+2*g(x0,y)+4*g(x,y)+2*g(x2,y)+g(x0,y2)+2*g(x,y2)+g(x2,y2))/16;
+        d[p+k]=src[p+k]+amount*(src[p+k]-blur);
+      }
+    }
+  }
 }
 // full-resolution s×s pixels of tile j, for the final save
-async function hiTileData(j,s){
+async function hiTileData(j,s,sharp=0){
   const t=state.tiles[j];
   let src=t.canvas, bmp=null;
   if(t.hi){ try{ bmp=await loadBitmap(t.hi); src=bmp; }catch(e){} }
+  const shrunk=Math.min(src.width,src.height)>s;
   const d=squareHQ(src,s).getContext('2d').getImageData(0,0,s,s).data;
   if(bmp&&bmp.close) bmp.close();
+  if(sharp && shrunk && s>=8) sharpen(d,s,sharp);   // only when shrinking; tiny cells would just get noisy
   return {data:d,size:s};
+}
+// high-res pixels for the tiles used in cells `cells` (all cells if omitted), decoded once each
+async function prepareTiles(S,tileIdx,cells,label='고해상도 타일 준비 중'){
+  const s=Math.ceil(S.cell), map=new Map();
+  const used=[...new Set(cells?cells.map(i=>tileIdx[i]):tileIdx)];
+  for(let n=0;n<used.length;n++){
+    map.set(used[n],await hiTileData(used[n],s,S.sharpen?0.6:0));
+    if(n%10===0){ status(`${label}… ${n}/${used.length}`); await tick(); }
+  }
+  return j=>map.get(j)||{data:new Uint8ClampedArray(s*s*4).fill(255),size:s};
 }
 async function addTiles(files,{replace=false}={}){
   // decide by trying to decode, not by extension (files without ".png" etc. still work)
@@ -585,7 +629,7 @@ function settings(){
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
-    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value),
+    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value), sharpen:$('sharpen').checked,
   };
 }
 const hexRgb=h=>{ const v=parseInt((h||'#ffffff').slice(1),16); return [v>>16&255,v>>8&255,v&255]; };
@@ -785,6 +829,13 @@ function updateStats(){
   } else html+=`출력 ${Math.round(M.w)} × ${Math.round(M.h)} px (${mm(M.w)} × ${mm(M.h)} mm @${S.dpi}ppi)`;
   html+=`<br>칸 ${S.cell.toFixed(1)} px (${mm(S.cell)} mm) · ${M.cols} × ${M.rows} = ${(M.cols*M.rows).toLocaleString()}칸`;
   if(state.tiles.length && !S.pixelOnly){
+    // how the tile photos read on paper, by printed cell size
+    const cm=pxToMm(S.cell,S.dpi);
+    const look = cm<4 ? ['warn','타일 사진이 너무 작아 인쇄하면 거의 색 점으로만 보여요. 사진이 보이게 하려면 칸을 10mm 이상으로 키우세요.']
+               : cm<10 ? ['warn','가까이(30cm 이내) 가야 타일 사진이 보여요. 또렷하게 보려면 칸 10~20mm를 권장해요.']
+               : cm<20 ? ['','가까이 가면 타일 사진이 또렷하게 보여요.']
+               : ['','멀리서도 타일 사진이 잘 보여요.'];
+    html+=`<br><span class="${look[0]}">인쇄 칸 ${cm.toFixed(1)}mm · ${look[1]}</span>`;
     const need=Math.ceil(S.cell), low=state.tiles.filter(t=>t.res<need).length;
     html+= low ? `<br><span class="warn">타일 ${low}개는 원본이 칸(${need}px)보다 작아 흐릿할 수 있어요. 큰 원본으로 다시 불러오면 최대 ${TILE_HI}px로 저장돼요.</span>`
                : `<br>타일 화질 충분 · 칸 ${need}px ≤ 타일 원본 ${Math.min(...state.tiles.map(t=>t.res))}px 이상`;
@@ -1010,7 +1061,7 @@ async function mosaicSvg(S,{grid,tileIdx,tileData,useTiles,B,W,H}){
       if(B && (X+w<=0||Y+h<=0||X>=W||Y>=H)) continue;   // entirely off the board
       if(useTiles){
         cc.width=w; cc.height=h; cc.getContext('2d').putImageData(sx.getImageData(x0,y0,w,h),0,0);
-        parts.push(`<image x="${X}" y="${Y}" width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${cc.toDataURL('image/jpeg',0.92)}"/>\n`);
+        parts.push(`<image x="${X}" y="${Y}" width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${cc.toDataURL('image/jpeg',0.95)}"/>\n`);
       } else parts.push(`<rect x="${X}" y="${Y}" width="${w}" height="${h}" fill="${hex(grid.tintColors[gy*cols+gx])}"/>\n`);
     }
     if(gy%4===0){ status(`SVG 만드는 중… ${gy+1}/${rows}줄`); await tick(); }
@@ -1031,16 +1082,8 @@ $('exportPng').onclick=async()=>{
     const grid=buildGrid(S);
     const useTiles=state.tiles.length && !S.pixelOnly;
     const tileIdx=useTiles?assignTiles(grid,S):null;
-    let tileData=null;
-    if(useTiles){
-      // decode each used tile once from its high-res original, at the exact cell size
-      const s=Math.ceil(S.cell), used=[...new Set(tileIdx)], map=new Map();
-      for(let n=0;n<used.length;n++){
-        map.set(used[n],await hiTileData(used[n],s));
-        if(n%10===0){ status(`고해상도 타일 준비 중… ${n}/${used.length}`); await tick(); }
-      }
-      tileData=j=>map.get(j);
-    }
+    // decode each used tile once from its high-res original, at the exact cell size
+    const tileData=useTiles?await prepareTiles(S,tileIdx):null;
     if(fmt==='svg'){
       const b=await mosaicSvg(S,{grid,tileIdx,tileData,useTiles,B,W,H});
       const a=document.createElement('a'); a.href=URL.createObjectURL(b);
@@ -1052,7 +1095,7 @@ $('exportPng').onclick=async()=>{
     const c=document.createElement('canvas');
     render(S,1,c,{grid,tileIdx,tileData,bg:S.bg,board:B?{W,H,ox:Math.round(mmToPx(S.posX,S.dpi)),oy:Math.round(mmToPx(S.posY,S.dpi))}:null});
     status(`${fmt.toUpperCase()} 파일로 만드는 중… (A1은 시간이 좀 걸려요)`); await tick();
-    let b=await new Promise(r=>c.toBlob(r,fmt==='png'?'image/png':'image/jpeg',0.95));
+    let b=await new Promise(r=>c.toBlob(r,fmt==='png'?'image/png':'image/jpeg',0.97));
     c.width=c.height=1;  // free memory
     if(!b) throw new Error('toBlob');
     b=await withDpi(b,fmt,S.dpi);
@@ -1072,6 +1115,40 @@ $('exportPng').onclick=async()=>{
 });
 $('zoom').onchange=()=>{ $('stage').classList.toggle('zoom',$('zoom').checked); schedule(); };
 $('exportFmt').onchange=saveSettings;
+$('sharpen').onchange=saveSettings;
+
+/* ---------- print-quality check: a piece of the real saved file, at 100% ---------- */
+const qc={cx:null,cy:null};
+async function showQc(){
+  if(!state.main) return;
+  const S=settings(), M=mosaicOf(S), btn=$('qcBtn');
+  const CW=Math.min(1600,Math.round(M.w)), CH=Math.min(1000,Math.round(M.h));
+  if(qc.cx===null){ qc.cx=M.w/2; qc.cy=M.h/2; }
+  const x0=Math.max(0,Math.min(M.w-CW,Math.round(qc.cx-CW/2))), y0=Math.max(0,Math.min(M.h-CH,Math.round(qc.cy-CH/2)));
+  btn.disabled=true;
+  try{
+    status('인쇄 화질 확인용으로 그리는 중…'); await tick();
+    const grid=buildGrid(S), useTiles=state.tiles.length && !S.pixelOnly;
+    const tileIdx=useTiles?assignTiles(grid,S):null;
+    let tileData=null;
+    if(useTiles){
+      const c0=Math.max(0,Math.floor(x0/S.cell)), c1=Math.min(grid.cols-1,Math.floor((x0+CW)/S.cell));
+      const r0=Math.max(0,Math.floor(y0/S.cell)), r1=Math.min(grid.rows-1,Math.floor((y0+CH)/S.cell));
+      const cells=[]; for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++) cells.push(r*grid.cols+c);
+      tileData=await prepareTiles(S,tileIdx,cells,'타일 준비 중');
+    }
+    const cv=$('qcCanvas');
+    render(S,1,cv,{grid,tileIdx,tileData,bg:S.bg,board:{W:CW,H:CH,ox:-x0,oy:-y0}});
+    cv.style.width=CW/devicePixelRatio+'px';   // 1 file pixel = 1 screen pixel
+    const mm=v=>pxToMm(v,S.dpi).toFixed(0);
+    $('qcInfo').textContent=`저장 파일의 픽셀을 화면 픽셀 하나씩 그대로 보여줘요 (${CW}×${CH}px = 인쇄 ${mm(CW)}×${mm(CH)}mm, 칸 ${pxToMm(S.cell,S.dpi).toFixed(1)}mm). 인쇄물에서는 이보다 작고 더 촘촘해 보여요.`;
+    $('qc').classList.add('open');
+  } finally { status(''); btn.disabled=false; }
+}
+$('qcBtn').onclick=()=>{ qc.cx=null; showQc(); };
+$('qcMove').onclick=()=>{ const M=mosaicOf(settings()); qc.cx=Math.random()*M.w; qc.cy=Math.random()*M.h; showQc(); };
+$('qcClose').onclick=()=>$('qc').classList.remove('open');
+addEventListener('keydown',e=>{ if(e.key==='Escape') $('qc').classList.remove('open'); });
 $('shuffle').onclick=()=>{ state.seed=(Math.random()*1e9)|0; schedule(); };
 $('render').onclick=preview;
 
