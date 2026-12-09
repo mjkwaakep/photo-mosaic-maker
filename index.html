@@ -155,7 +155,7 @@
     <div class="row"><input type="number" id="dpi" value="300" min="36" step="1"><span>dpi</span></div>
     <label>모자이크 한 칸 크기</label>
     <div class="row">
-      <input type="number" id="cell" value="40" min="0.1" step="any">
+      <input type="number" id="cell" value="20" min="0.1" step="any">
       <select id="cellUnit"><option value="px">px</option><option value="mm">mm</option></select>
     </div>
     <div class="stats" id="stats"></div>
@@ -315,7 +315,7 @@ async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
 const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
-// cell size always starts at the default 40px on reload (presets can still set it)
+// cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
 function loadSettings(){ try{ const o=JSON.parse(localStorage.getItem('photo-mosaic-settings')||'null'); if(!o) return; SETTING_IDS.forEach(id=>{ if(!(id in o)||NOT_RESTORED.includes(id)) return; const el=$(id); if(el.type==='checkbox') el.checked=o[id]; else el.value=o[id]; }); if(o.seed) state.seed=o.seed; }catch(e){} }
 const dataUrlToBlob=async u=>(await fetch(u)).blob();
