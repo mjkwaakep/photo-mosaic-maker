@@ -212,10 +212,11 @@
       <button id="resetDefaults" class="full">기본 이미지로 되돌리기</button>
     </div>
     <div class="row" style="margin-top:6px">
-      <select id="exportFmt" style="width:auto"><option value="png">PNG</option><option value="jpg">JPG (최고 화질)</option></select>
+      <select id="exportFmt" style="width:auto"><option value="png">PNG</option><option value="jpg">JPG (최고 화질)</option><option value="svg">SVG (칸마다 따로)</option></select>
       <button id="exportPng" class="primary full" disabled>저장 (원본 크기)</button>
     </div>
     <div class="hint">저장 파일에 해상도(ppi)가 기록돼서 포토샵·인디자인에서 바로 실제 크기로 열려요. 저장할 때는 타일을 고해상도 원본으로 다시 그려요. A1 300ppi는 크기가 커서 Chrome을 권장해요.</div>
+    <div class="hint">SVG는 칸 하나하나가 따로 된 이미지(색 박스는 사각형 도형)라 일러스트레이터에서 칸을 골라 옮기거나 바꿀 수 있어요. 실제 크기(mm)로 열려요.</div>
     <label class="check"><input type="checkbox" id="zoom"> 미리보기 실제 크기로 보기</label>
     <div class="hint">미리보기는 빠르게 보이도록 줄여서 그리고, 저장할 때 설정한 크기 그대로 다시 그려요.</div>
     <div class="hint">바꾼 메인 이미지·트리밍·타일·설정은 이 브라우저에 저장돼서 새로고침해도 그대로예요.</div>
@@ -965,6 +966,40 @@ async function withDpi(blob,fmt,dpi){
   }catch(e){ return blob; }
 }
 const tick=()=>new Promise(r=>setTimeout(r,0));
+// SVG: every cell is its own object — a JPEG <image> of the finished (colour-corrected) tile, or a <rect>
+// for colour boxes — so the layout stays editable in Illustrator. Units are px; width/height carry the mm size.
+async function mosaicSvg(S,{grid,tileIdx,tileData,useTiles,B,W,H}){
+  const {cols,rows}=grid, cell=S.cell, gap=Math.round(S.gap);
+  const ox=B?Math.round(mmToPx(S.posX,S.dpi)):0, oy=B?Math.round(mmToPx(S.posY,S.dpi)):0;
+  const mm=v=>+pxToMm(v,S.dpi).toFixed(3), hex=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('');
+  const parts=[`<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${mm(W)}mm" height="${mm(H)}mm" viewBox="0 0 ${W} ${H}">\n`];
+  if(B||gap>0) parts.push(`<rect id="background" width="${W}" height="${H}" fill="${hex(S.bg)}"/>\n`);
+  parts.push(`<g id="mosaic">\n`);
+  let src=null, sx=null, cc=null;
+  if(useTiles){
+    // the finished mosaic at full size, then each cell is cut out of it
+    status('타일 그리는 중…'); await tick();
+    src=document.createElement('canvas'); render(S,1,src,{grid,tileIdx,tileData,bg:S.bg});
+    sx=src.getContext('2d'); cc=document.createElement('canvas');
+  }
+  for(let gy=0;gy<rows;gy++){
+    const y0=Math.round(gy*cell), y1=Math.round((gy+1)*cell)-gap, h=y1-y0;
+    for(let gx=0;gx<cols;gx++){
+      const x0=Math.round(gx*cell), x1=Math.round((gx+1)*cell)-gap, w=x1-x0;
+      if(w<=0||h<=0) continue;
+      const X=ox+x0, Y=oy+y0;
+      if(B && (X+w<=0||Y+h<=0||X>=W||Y>=H)) continue;   // entirely off the board
+      if(useTiles){
+        cc.width=w; cc.height=h; cc.getContext('2d').putImageData(sx.getImageData(x0,y0,w,h),0,0);
+        parts.push(`<image x="${X}" y="${Y}" width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${cc.toDataURL('image/jpeg',0.92)}"/>\n`);
+      } else parts.push(`<rect x="${X}" y="${Y}" width="${w}" height="${h}" fill="${hex(grid.tintColors[gy*cols+gx])}"/>\n`);
+    }
+    if(gy%4===0){ status(`SVG 만드는 중… ${gy+1}/${rows}줄`); await tick(); }
+  }
+  if(src) src.width=src.height=1;
+  parts.push(`</g>\n</svg>\n`);
+  return new Blob(parts,{type:'image/svg+xml'});
+}
 $('exportPng').onclick=async()=>{
   if(!state.main) return;
   const S=settings(), fmt=$('exportFmt').value, btn=$('exportPng');
@@ -986,6 +1021,13 @@ $('exportPng').onclick=async()=>{
         if(n%10===0){ status(`고해상도 타일 준비 중… ${n}/${used.length}`); await tick(); }
       }
       tileData=j=>map.get(j);
+    }
+    if(fmt==='svg'){
+      const b=await mosaicSvg(S,{grid,tileIdx,tileData,useTiles,B,W,H});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(b);
+      a.download=`mosaic_${B?'A1_':''}${S.dpi}ppi_${W}x${H}.svg`; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+      return;
     }
     status(`${W.toLocaleString()} × ${H.toLocaleString()} px 그리는 중…`); await tick();
     const c=document.createElement('canvas');
