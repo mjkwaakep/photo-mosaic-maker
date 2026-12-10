@@ -224,6 +224,18 @@
       <option value="match">C. 색 맞춤 — 비슷한 색 사진</option>
     </select>
     <div class="hint" id="placeHint"></div>
+    <div id="lumRow">
+      <label>맞추는 방법</label>
+      <select id="lumAdj">
+        <option value="exposure">노출 + 대비 조절 (사진이 선명하게 남아요)</option>
+        <option value="classic">기존 방식 (칸 색과 섞기)</option>
+      </select>
+      <div id="lumConRow">
+        <label>타일 대비</label>
+        <div class="row"><input type="range" id="tileContrast" min="-50" max="100" value="30"><span class="val">30</span></div>
+        <div class="hint">각 사진의 노출을 칸 밝기에 맞춰 올리거나 내리고, 대비로 사진 속 명암을 살려요. 칸 색과 섞지 않아서 사진이 흐려지지 않아요. 색 입히기 강도는 색감(색조)만 칸 색 쪽으로 옮겨요.</div>
+      </div>
+    </div>
     <div id="adjRow">
       <label>맞추는 방법</label>
       <select id="adjMethod">
@@ -249,7 +261,7 @@
     <div class="hint">밝은 칸에 들어간 사진은 더 밝게, 어두운 칸 사진은 더 어둡게 보정해요. 명암 강조를 올리면 그 차이가 더 커져요.</div>
     <label>색 입히기 강도</label>
     <div class="row"><input type="range" id="tint" min="0" max="100" value="85"><span class="val" id="tintVal">85%</span></div>
-    <label>원본 디테일 유지</label>
+    <label id="detailLabel">원본 디테일 유지</label>
     <div class="row"><input type="range" id="detail" min="0" max="100" value="60"><span class="val" id="detailVal">60%</span></div>
     <label>칸 사이 간격 (px)</label>
     <div class="row"><input type="range" id="gap" min="0" max="10" value="0"><span class="val" id="gapVal">0</span></div>
@@ -431,7 +443,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','sizesJson','protStrength','protFeather','protMargin'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','multiOn','sizesJson','protStrength','protFeather','protMargin'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -723,7 +735,7 @@ function settings(){
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
-    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value), sharpen:$('sharpen').checked, adj:$('adjMethod').value, opacity:+$('opacity').value/100,
+    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value), sharpen:$('sharpen').checked, adj:$('adjMethod').value, lumAdj:$('lumAdj').value, tileContrast:+$('tileContrast').value/100, opacity:+$('opacity').value/100,
     bm:$('bmOn').checked, bmMethod:$('bmMethod').value, bmDot:+$('bmDot').value||1, bmColor:$('bmColor').value, bmInk:hexRgb($('bmInk').value), bmPaper:hexRgb($('bmPaper').value),
   };
 }
@@ -736,6 +748,10 @@ function syncRows(){
   $('spreadRow').style.display=pm!=='random'?'block':'none';
   $('placeHint').textContent=PLACE_HINT[pm]||'';
   $('adjRow').style.display=pm==='random'?'block':'none';
+  $('lumRow').style.display=pm==='lum'?'block':'none';
+  const expo=pm==='lum'&&$('lumAdj').value==='exposure';
+  $('lumConRow').style.display=expo?'block':'none';
+  $('detail').disabled=expo; $('detailLabel').style.opacity=expo?.4:1;
   $('opacityRow').style.display=$('adjMethod').value!=='bright'?'block':'none';
   $('brightLabel').textContent=pm==='lum'?'노출 보정 강도 (모자란 밝기 채우기)':'밝기 보정 강도';
   const bOff=pm==='random'&&$('adjMethod').value==='opacity';   // brightness not used in opacity-only mode
@@ -980,6 +996,7 @@ function render(S,scale,target,opt={}){
   const useTiles=state.tiles.length && !S.pixelOnly;
   const tileIdx=useTiles?(opt.tileIdx||assignTiles(grid,S)):null;
   const opaMode=S.place==='random' && S.adj!=='bright' && !S.bm;
+  const expoMode=S.place==='lum' && S.lumAdj==='exposure';
   const img=ctx.createImageData(W,H); const out=img.data;
   // background (board colour, or white behind gaps)
   const bg=opt.bg||[255,255,255];
@@ -1014,6 +1031,13 @@ function render(S,scale,target,opt={}){
         const adj = T<Lt ? v*(T/Lt) : 255-(255-v)*(255-T)/(255-Lt);
         lut[v]=v+S.bright*(adj-v);
       }
+      if(expoMode){
+        // exposure (in linear light) toward the cell's brightness, then contrast around the new mean
+        const lin=v=>Math.pow(v/255,2.2), unlin=v=>255*Math.pow(Math.min(1,Math.max(0,v)),1/2.2);
+        const g=Math.pow(2,S.bright*Math.max(-4,Math.min(4,Math.log2(Math.max(1e-4,lin(T))/Math.max(1e-4,lin(Lt))))));
+        const m1=unlin(lin(Lt)*g), cg=1+S.tileContrast;
+        for(let v=0;v<256;v++){ const v1=unlin(lin(v)*g); lut[v]=m1+(v1-m1)*cg; }
+      }
       if(S.bm){ bitmapCell(S,scale,out,W,H,ox+x0,oy+y0,w,h,xa,xb,td,s,lut,tc); continue; }
       if(opaMode){
         // photo laid over the flat cell colour at the chosen opacity (brightness too, in "both")
@@ -1030,6 +1054,19 @@ function render(S,scale,target,opt={}){
       }
       const av=[lut[Math.round(t.avg[0])],lut[Math.round(t.avg[1])],lut[Math.round(t.avg[2])]];
       const sh=[tc[0]-av[0],tc[1]-av[1],tc[2]-av[2]];
+      if(expoMode){
+        // colour: move only the hue/saturation toward the cell colour; brightness stays from exposure+contrast
+        const dl=0.299*sh[0]+0.587*sh[1]+0.114*sh[2], ch=[(sh[0]-dl)*a,(sh[1]-dl)*a,(sh[2]-dl)*a];
+        for(let y=0;y<h;y++){
+          const Y=oy+y0+y; if(Y<0||Y>=H) continue;
+          let p=(Y*W+ox+x0+xa)*4, q=(y*s+xa)*4;
+          for(let x=xa;x<xb;x++,p+=4,q+=4){
+            for(let k=0;k<3;k++){ const v=lut[td[q+k]]+ch[k]; out[p+k]=v<0?0:v>255?255:v; }
+            out[p+3]=255;
+          }
+        }
+        continue;
+      }
       for(let y=0;y<h;y++){
         const Y=oy+y0+y; if(Y<0||Y>=H) continue;
         let p=(Y*W+ox+x0+xa)*4, q=(y*s+xa)*4;
@@ -1411,7 +1448,7 @@ $('exportPng').onclick=async()=>{
   finally{ status(''); btn.disabled=false; }
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protStrength','protFeather','protMargin'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protStrength','protFeather','protMargin'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     syncRows();
     syncNums();
