@@ -229,9 +229,9 @@
       <div id="lumConRow">
         <label>타일 대비</label>
         <div class="row"><input type="range" id="tileContrast" min="-50" max="100" value="30"><span class="val">30</span></div>
-        <label>사진 불투명도 (칸 색 섞기)</label>
-        <div class="row"><input type="range" id="lumOpacity" min="5" max="100" value="100"><span class="val">100%</span></div>
-        <div class="hint">각 사진의 노출을 칸 밝기에 맞춰 올리거나 내리고, 대비로 사진 속 명암을 살려요. 불투명도를 낮추면 노출 조절한 사진 아래로 칸 색이 비쳐서 큰 그림이 더 또렷해져요(100%는 섞지 않음). 색 입히기 강도는 색감(색조)만 칸 색 쪽으로 옮겨요.</div>
+        <label>밝기 조절 강도 (흰색·검정 섞기)</label>
+        <div class="row"><input type="range" id="lumFade" min="0" max="100" value="0"><span class="val">0%</span></div>
+        <div class="hint">밝기를 두 가지로 따로 맞춰요. <b>노출</b>(아래 "노출 보정 강도")은 사진의 빛 양을 올리고 내려서, 밝은 칸에서는 하이라이트가 하얗게 날아가고 어두운 칸에서는 그림자가 깊어져요. <b>밝기</b>(이 슬라이더)는 노출로 맞추고 남은 차이를 사진에 흰색(밝은 칸)이나 검정(어두운 칸)을 덮어서 채워요. 흰 종이 위에 사진을 옅게 인쇄한 것처럼 사진 전체가 고르게 밝아져요. 노출을 낮추고 밝기를 높이면 옅고 부드러운 느낌, 반대로 하면 진하고 강한 느낌이 나요. 대비는 사진 속 명암을 살리고, 색 입히기 강도는 색감(색조)만 칸 색 쪽으로 옮겨요.</div>
       </div>
     </div>
     <div id="adjRow">
@@ -441,7 +441,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumOpacity','multiOn','sizesJson','protMargin'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -733,7 +733,7 @@ function settings(){
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
-    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value), sharpen:$('sharpen').checked, adj:$('adjMethod').value, lumAdj:$('lumAdj').value, tileContrast:+$('tileContrast').value/100, lumOpacity:+$('lumOpacity').value/100, opacity:+$('opacity').value/100,
+    a1:$('a1On').checked, orient:$('a1Orient').value, posX:+$('posX').value||0, posY:+$('posY').value||0, bg:hexRgb($('boardBg').value), sharpen:$('sharpen').checked, adj:$('adjMethod').value, lumAdj:$('lumAdj').value, tileContrast:+$('tileContrast').value/100, lumFade:+$('lumFade').value/100, opacity:+$('opacity').value/100,
     bm:$('bmOn').checked, bmMethod:$('bmMethod').value, bmDot:+$('bmDot').value||1, bmColor:$('bmColor').value, bmInk:hexRgb($('bmInk').value), bmPaper:hexRgb($('bmPaper').value),
   };
 }
@@ -751,7 +751,7 @@ function syncRows(){
   $('lumConRow').style.display=expo?'block':'none';
   $('detail').disabled=expo; $('detailLabel').style.opacity=expo?.4:1;
   $('opacityRow').style.display=$('adjMethod').value!=='bright'?'block':'none';
-  $('brightLabel').textContent=pm==='lum'?'노출 보정 강도 (모자란 밝기 채우기)':'밝기 보정 강도';
+  $('brightLabel').textContent=expo?'노출 보정 강도 (빛 양으로 칸 밝기 맞추기)':pm==='lum'?'노출 보정 강도 (모자란 밝기 채우기)':'밝기 보정 강도';
   const bOff=pm==='random'&&$('adjMethod').value==='opacity';   // brightness not used in opacity-only mode
   $('bright').disabled=bOff; $('brightLabel').style.opacity=bOff?.4:1;
   $('bmRow').style.display=$('bmOn').checked?'block':'none';
@@ -1024,7 +1024,7 @@ function render(S,scale,target,opt={}){
       const Lt=Math.max(1,Math.min(254,0.299*t.avg[0]+0.587*t.avg[1]+0.114*t.avg[2]));
       const Lc=0.299*c[0]+0.587*c[1]+0.114*c[2];
       const T=Math.max(0,Math.min(255,128+(Lc-128)*(1+S.push)));
-      const lut=new Float32Array(256);
+      const lut=new Float32Array(256); let fadeW=0, fadeTo=0;
       for(let v=0;v<256;v++){
         const adj = T<Lt ? v*(T/Lt) : 255-(255-v)*(255-T)/(255-Lt);
         lut[v]=v+S.bright*(adj-v);
@@ -1034,7 +1034,11 @@ function render(S,scale,target,opt={}){
         const lin=v=>Math.pow(v/255,2.2), unlin=v=>255*Math.pow(Math.min(1,Math.max(0,v)),1/2.2);
         const g=Math.pow(2,S.bright*Math.max(-4,Math.min(4,Math.log2(Math.max(1e-4,lin(T))/Math.max(1e-4,lin(Lt))))));
         const m1=unlin(lin(Lt)*g), cg=1+S.tileContrast;
-        for(let v=0;v<256;v++){ const v1=unlin(lin(v)*g); lut[v]=m1+(v1-m1)*cg; }
+        for(let v=0;v<256;v++){ const v1=unlin(lin(v)*g), r=m1+(v1-m1)*cg; lut[v]=r<0?0:r>255?255:r; }
+        // brightness: close the gap exposure left by laying white (brighter cell) or black (darker cell) over the photo
+        const gap=T-m1;
+        fadeW=gap>0 ? S.lumFade*gap/Math.max(1,255-m1) : S.lumFade*(-gap)/Math.max(1,m1);
+        fadeW=fadeW>1?1:fadeW; fadeTo=gap>0?255*fadeW:0;
       }
       if(S.bm){ bitmapCell(S,scale,out,W,H,ox+x0,oy+y0,w,h,xa,xb,td,s,lut,tc); continue; }
       if(opaMode){
@@ -1054,12 +1058,12 @@ function render(S,scale,target,opt={}){
       const sh=[tc[0]-av[0],tc[1]-av[1],tc[2]-av[2]];
       if(expoMode){
         // colour: move only the hue/saturation toward the cell colour; brightness stays from exposure+contrast
-        const dl=0.299*sh[0]+0.587*sh[1]+0.114*sh[2], ch=[(sh[0]-dl)*a,(sh[1]-dl)*a,(sh[2]-dl)*a], al=S.lumOpacity;
+        const dl=0.299*sh[0]+0.587*sh[1]+0.114*sh[2], ch=[(sh[0]-dl)*a,(sh[1]-dl)*a,(sh[2]-dl)*a], keep=1-fadeW;
         for(let y=0;y<h;y++){
           const Y=oy+y0+y; if(Y<0||Y>=H) continue;
           let p=(Y*W+ox+x0+xa)*4, q=(y*s+xa)*4;
           for(let x=xa;x<xb;x++,p+=4,q+=4){
-            for(let k=0;k<3;k++){ const v=(lut[td[q+k]]+ch[k])*al+tc[k]*(1-al); out[p+k]=v<0?0:v>255?255:v; }
+            for(let k=0;k<3;k++){ const v=(lut[td[q+k]]+ch[k])*keep+fadeTo; out[p+k]=v<0?0:v>255?255:v; }
             out[p+3]=255;
           }
         }
@@ -1425,7 +1429,7 @@ $('exportPng').onclick=async()=>{
   finally{ status(''); btn.disabled=false; }
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumOpacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumFade','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     syncRows();
     syncNums();
