@@ -298,6 +298,12 @@
       <select id="exportFmt" style="width:auto"><option value="png">PNG</option><option value="jpg">JPG (최고 화질)</option><option value="svg">SVG (칸마다 따로)</option></select>
       <button id="exportPng" class="primary full" disabled>저장 (원본 크기)</button>
     </div>
+    <label class="check" id="pngTransRow"><input type="checkbox" id="pngTrans"> PNG 흰 부분 투명하게 저장</label>
+    <div id="pngTransOpts">
+      <label>흰색으로 볼 범위</label>
+      <div class="row"><input type="range" id="pngTransTol" min="0" max="80" value="10"><span class="val">10</span></div>
+      <div class="hint">흰색(과 이 범위 안의 아주 밝은 색)을 투명하게 바꿔서 저장해요. 0이면 완전한 흰색(255)만, 올릴수록 거의 흰색인 부분까지 투명해져요. 경계는 부드럽게 이어져요. 미리보기는 그대로고 PNG 파일에만 적용돼요.</div>
+    </div>
     <label class="check"><input type="checkbox" id="sharpen" checked> 인쇄용 선명하게 (줄어든 타일 사진 샤프닝)</label>
     <div class="row" style="margin-top:6px"><button id="qcBtn" class="full" disabled>인쇄 화질 확인 (저장 파일 그대로 확대)</button></div>
     <div class="hint">저장 파일에 해상도(ppi)가 기록돼서 포토샵·인디자인에서 바로 실제 크기로 열려요. 저장할 때는 타일을 고해상도 원본으로 다시 그려요. A1 300ppi는 크기가 커서 Chrome을 권장해요.</div>
@@ -441,7 +447,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin','pngTrans','pngTransTol'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -1393,6 +1399,20 @@ async function mosaicSvg(S,{grid,tileIdx,tileData,useTiles,B,W,H}){
   parts.push(`</g>\n</svg>\n`);
   return new Blob(parts,{type:'image/svg+xml'});
 }
+// near-white pixels -> transparent (soft ramp over FEATHER levels so edges don't go jaggy); done in row strips to save memory
+function whiteToAlpha(c,tol){
+  const ctx=c.getContext('2d'), W=c.width, H=c.height, FEATHER=12, STRIP=Math.max(1,Math.floor(4e6/W));
+  for(let y0=0;y0<H;y0+=STRIP){
+    const h=Math.min(STRIP,H-y0), im=ctx.getImageData(0,y0,W,h), d=im.data;
+    for(let p=0;p<d.length;p+=4){
+      const m=255-Math.min(d[p],d[p+1],d[p+2]);      // how far from white (any colour channel)
+      if(m<=tol) d[p+3]=0;
+      else if(m<tol+FEATHER) d[p+3]=Math.round(d[p+3]*(m-tol)/FEATHER);
+    }
+    ctx.putImageData(im,0,y0);
+  }
+}
+function syncPngTrans(){ $('pngTransRow').style.display=$('exportFmt').value==='png'?'flex':'none'; $('pngTransOpts').style.display=$('exportFmt').value==='png'&&$('pngTrans').checked?'block':'none'; }
 $('exportPng').onclick=async()=>{
   if(!state.main) return;
   const S=settings(), fmt=$('exportFmt').value, btn=$('exportPng');
@@ -1417,6 +1437,7 @@ $('exportPng').onclick=async()=>{
     status(`${W.toLocaleString()} × ${H.toLocaleString()} px 그리는 중…`); await tick();
     const c=document.createElement('canvas');
     render(S,1,c,{grid,tileIdx,tileData,bg:S.bg,board:B?{W,H,ox:Math.round(mmToPx(S.posX,S.dpi)),oy:Math.round(mmToPx(S.posY,S.dpi))}:null});
+    if(fmt==='png' && $('pngTrans').checked){ status('흰 부분 투명하게 바꾸는 중…'); await tick(); whiteToAlpha(c,+$('pngTransTol').value); }
     status(`${fmt.toUpperCase()} 파일로 만드는 중… (A1은 시간이 좀 걸려요)`); await tick();
     let b=await new Promise(r=>c.toBlob(r,fmt==='png'?'image/png':'image/jpeg',0.97));
     c.width=c.height=1;  // free memory
@@ -1437,7 +1458,9 @@ $('exportPng').onclick=async()=>{
   });
 });
 $('zoom').onchange=()=>{ $('stage').classList.toggle('zoom',$('zoom').checked); schedule(); };
-$('exportFmt').onchange=saveSettings;
+$('exportFmt').onchange=()=>{ syncPngTrans(); saveSettings(); };
+$('pngTrans').onchange=()=>{ syncPngTrans(); saveSettings(); };
+$('pngTransTol').addEventListener('input',saveSettings);
 $('sharpen').onchange=saveSettings;
 
 $('sizeAdd').onclick=()=>{ const a=getSizes(); const mx=Math.max(...a.map(z=>+z.mm||0)); a.push({mm:mx>0?mx*2:5,freq:10,clump:50}); setSizes(a,true); };
@@ -1636,7 +1659,7 @@ $('resetDefaults').onclick=async()=>{
   loadSettings();
   renderSizeList();
   state.protect=(await dbGet('protect'))||[];
-  syncRows();
+  syncRows(); syncPngTrans();
   syncNums();
   const savedMain=await dbGet('main'), savedCrop=await dbGet('crop'), savedTiles=await dbGet('tiles');
   if(savedMain) await setMain(savedMain,{save:false,crop:savedCrop||null}); else await loadDefaultMain();
