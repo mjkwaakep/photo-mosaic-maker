@@ -194,6 +194,9 @@
       <label>보호 영역에서 큰 칸까지 거리</label>
       <div class="row"><input type="range" id="protMargin" min="0" max="100" value="50"><span class="val">50%</span></div>
       <div class="hint">보호 영역 안은 등록한 크기 중 가장 작은 칸으로만 채워서 눈코입이 잘 보여요. 거리를 높이면 얼굴 가까이는 작은 칸, 멀어질수록 큰 칸이 들어가요.</div>
+      <label style="margin-top:14px">디테일 따라 배치</label>
+      <div class="row"><input type="range" id="detailFit" min="0" max="100" value="70"><span class="val">70%</span></div>
+      <div class="hint">높을수록 큰 칸은 배경·머리카락처럼 밝기가 고른 곳에 덩어리로 모이고, 얼굴 윤곽·눈코입처럼 밝기가 크게 바뀌는 곳은 작은 칸으로 남아요. 보호 영역을 안 그려도 얼굴이 꽤 유지돼요. 0이면 예전처럼 무작위예요.</div>
     </div>
   </section>
 
@@ -447,7 +450,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin','pngTrans','pngTransTol'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin','detailFit','pngTrans','pngTransTol'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -735,7 +738,7 @@ function settings(){
     if(L.length){ const base=L[0].mm; cell=Math.max(1,mmToPx(base,dpi)); multi=L.map(z=>({mm:z.mm,freq:+z.freq||0,clump:+z.clump||0,k:Math.max(1,Math.round(z.mm/base))})); }
   }
   return {
-    dpi,W,cell,multi, protMargin:+$('protMargin').value/100,
+    dpi,W,cell,multi, protMargin:+$('protMargin').value/100, detailFit:+$('detailFit').value/100,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
@@ -852,7 +855,7 @@ function buildLayout(S,cols,rows){
   const plain=()=>{ const bx=new Int32Array(n0), by=new Int32Array(n0), bk=new Int32Array(n0).fill(1), owner=new Int32Array(n0);
     for(let i=0;i<n0;i++){ bx[i]=i%cols; by[i]=(i/cols)|0; owner[i]=i; } return {n:n0,bx,by,bk,owner,counts:null}; };
   if(!S.multi) return plain();
-  const key=JSON.stringify([cols,rows,S.multi,state.seed,state.layoutSeed||0,state.protect||[],S.protMargin,state.crop,state.main.width,state.main.height]);
+  const key=JSON.stringify([cols,rows,S.multi,state.seed,state.layoutSeed||0,state.protect||[],S.protMargin,S.detailFit,state.crop,state.main.width,state.main.height]);
   if(state.layout&&state.layout.key===key) return state.layout;
   const r=rng((state.seed*2654435761+(state.layoutSeed||0)+7)>>>0);
   const E=protectEllipses(S,cols,rows);
@@ -860,6 +863,19 @@ function buildLayout(S,cols,rows){
   for(const e of E){
     const x0=Math.max(0,Math.floor(e.x-e.rx*4-60)), x1=Math.min(cols,Math.ceil(e.x+e.rx*4+60)), y0=Math.max(0,Math.floor(e.y-e.ry*4-60)), y1=Math.min(rows,Math.ceil(e.y+e.ry*4+60));
     for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){ const d=Math.hypot((x+.5-e.x)/e.rx,(y+.5-e.y)/e.ry), dist=(d-1)*Math.min(e.rx,e.ry), i=y*cols+x; if(dist<pd[i]) pd[i]=dist; }
+  }
+  // detail map: per base-cell luminance + summed-area tables, so a k×k block's brightness spread is O(1)
+  const DF=S.detailFit||0, W1=cols+1;
+  let blockStd=null;
+  if(DF>0){
+    const c=sampleGrid(state.main,cols,rows), sa=new Float64Array(W1*(rows+1)), sq=new Float64Array(W1*(rows+1));
+    for(let y=0;y<rows;y++){ let a=0,b=0; for(let x=0;x<cols;x++){ const i=(y*cols+x)*3, l=0.299*c[i]+0.587*c[i+1]+0.114*c[i+2]; a+=l; b+=l*l;
+      sa[(y+1)*W1+x+1]=sa[y*W1+x+1]+a; sq[(y+1)*W1+x+1]=sq[y*W1+x+1]+b; } }
+    const box=(T,x,y,w,h)=>T[(y+h)*W1+x+w]-T[y*W1+x+w]-T[(y+h)*W1+x]+T[y*W1+x];
+    // spread inside the block, and a ring one cell wider so blocks don't straddle a sharp edge
+    blockStd=(x,y,k)=>{ const n=k*k, m=box(sa,x,y,k,k)/n, v=Math.max(0,box(sq,x,y,k,k)/n-m*m);
+      const x0=Math.max(0,x-1), y0=Math.max(0,y-1), w=Math.min(cols,x+k+1)-x0, h=Math.min(rows,y+k+1)-y0, N=w*h, M=box(sa,x0,y0,w,h)/N, V=Math.max(0,box(sq,x0,y0,w,h)/N-M*M);
+      return Math.sqrt(Math.max(v,V*0.7)); };
   }
   const owner=new Int32Array(n0).fill(-1), BX=[],BY=[],BK=[];
   const put=(x,y,k)=>{ const b=BK.length; BX.push(x); BY.push(y); BK.push(k); for(let dy=0;dy<k;dy++) for(let dx=0;dx<k;dx++) owner[(y+dy)*cols+x+dx]=b; };
@@ -873,7 +889,12 @@ function buildLayout(S,cols,rows){
     const need=Math.max(0,S.protMargin*1.5*k);
     const noise=valueNoise(cols,rows,Math.max(4,k*4),r), h=k>>1, pow=8*z.clump;
     const cum=new Float64Array(pw*ph); let acc=0;
-    for(let y=0;y<ph;y++) for(let x=0;x<pw;x++){ acc+=pow?Math.pow(noise[(y+h)*cols+x+h],pow):1; cum[y*pw+x]=acc; }
+    // bigger blocks must be flatter; above the limit they are never placed, below it flatter spots are favoured
+    const lim=DF>0?(4+70*(1-DF))*(1+0.15*Math.log2(k)):Infinity, sharp=1+6*DF;
+    for(let y=0;y<ph;y++) for(let x=0;x<pw;x++){ let w=pow?Math.pow(noise[(y+h)*cols+x+h],pow):1;
+      if(blockStd){ const sd=blockStd(x,y,k); w=sd>=lim?0:w*Math.pow(1-sd/lim,sharp); }
+      acc+=w; cum[y*pw+x]=acc; }
+    if(acc<=0) continue;
     const fits=(x,y)=>{ for(let dy=0;dy<k;dy++){ const o=(y+dy)*cols+x; for(let dx=0;dx<k;dx++){ if(owner[o+dx]>=0||pd[o+dx]<need) return false; } } return true; };
     let placed=0;
     for(let t=0;t<target*40+200 && placed<target;t++){
@@ -1450,7 +1471,7 @@ $('exportPng').onclick=async()=>{
   finally{ status(''); btn.disabled=false; }
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumFade','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumFade','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin','detailFit'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     syncRows();
     syncNums();
