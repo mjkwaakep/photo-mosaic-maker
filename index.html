@@ -194,9 +194,21 @@
       <label>보호 영역에서 큰 칸까지 거리</label>
       <div class="row"><input type="range" id="protMargin" min="0" max="100" value="50"><span class="val">50%</span></div>
       <div class="hint">보호 영역 안은 등록한 크기 중 가장 작은 칸으로만 채워서 눈코입이 잘 보여요. 거리를 높이면 얼굴 가까이는 작은 칸, 멀어질수록 큰 칸이 들어가요.</div>
-      <label style="margin-top:14px">디테일 따라 배치</label>
+      <label style="margin-top:14px;font-weight:600">큰 칸 배치 방식</label>
+      <select id="layoutMode"><option value="edge">테두리 따라 덩어리로 (추천)</option><option value="flat">밝기가 고른 곳에</option></select>
+      <div id="edgeOpts">
+      <label>테두리 띠 폭</label>
+      <div class="row"><input type="range" id="edgeBand" min="1" max="30" value="6"><span class="val">6</span></div>
+      <div class="hint">윤곽선(머리카락 바깥선, 어깨선, 배경과 만나는 경계)에서 기준 칸 몇 개 거리 안에만 큰 칸이 들어가요. 얼굴 안쪽과 넓은 배경은 작은 칸으로 남아요.</div>
+      <label>덩어리 크기</label>
+      <div class="row"><input type="range" id="clusterSize" min="1" max="12" value="6"><span class="val">6</span></div>
+      <div class="hint">같은 크기 칸 몇 개를 계단 모양으로 붙여 한 덩어리로 놓을지예요. 1이면 하나씩 흩어져요. 얼마나 많이 들어갈지는 위의 '빈도'로 정해요.</div>
+      </div>
+      <div id="flatOpts">
+      <label>디테일 따라 배치</label>
       <div class="row"><input type="range" id="detailFit" min="0" max="100" value="70"><span class="val">70%</span></div>
       <div class="hint">높을수록 큰 칸은 배경·머리카락처럼 밝기가 고른 곳에 덩어리로 모이고, 얼굴 윤곽·눈코입처럼 밝기가 크게 바뀌는 곳은 작은 칸으로 남아요. 보호 영역을 안 그려도 얼굴이 꽤 유지돼요. 0이면 예전처럼 무작위예요.</div>
+      </div>
     </div>
   </section>
 
@@ -450,7 +462,7 @@ function db(){
 }
 async function dbSet(k,v){ try{ const d=await db(); await new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }catch(e){ console.warn('save failed',e); } }
 async function dbGet(k){ try{ const d=await db(); return await new Promise((res,rej)=>{ const r=d.transaction('kv').objectStore('kv').get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }catch(e){ return undefined; } }
-const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin','detailFit','pngTrans','pngTransTol'];
+const SETTING_IDS=['mainBright','mainContrast','outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','a1On','a1Orient','boardBg','posX','posY','exportFmt','sharpen','adjMethod','opacity','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','lumAdj','tileContrast','lumFade','multiOn','sizesJson','protMargin','detailFit','layoutMode','edgeBand','clusterSize','pngTrans','pngTransTol'];
 function saveSettings(){ const o={}; SETTING_IDS.forEach(id=>{ const el=$(id); o[id]=el.type==='checkbox'?el.checked:el.value; }); o.seed=state.seed; try{ localStorage.setItem('photo-mosaic-settings',JSON.stringify(o)); }catch(e){} }
 // cell size always starts at the default 20px on reload (presets can still set it)
 const NOT_RESTORED=['cell','cellUnit'];
@@ -738,7 +750,7 @@ function settings(){
     if(L.length){ const base=L[0].mm; cell=Math.max(1,mmToPx(base,dpi)); multi=L.map(z=>({mm:z.mm,freq:+z.freq||0,clump:+z.clump||0,k:Math.max(1,Math.round(z.mm/base))})); }
   }
   return {
-    dpi,W,cell,multi, protMargin:+$('protMargin').value/100, detailFit:+$('detailFit').value/100,
+    dpi,W,cell,multi, protMargin:+$('protMargin').value/100, detailFit:+$('detailFit').value/100, layoutMode:$('layoutMode').value, edgeBand:+$('edgeBand').value, clusterSize:+$('clusterSize').value,
     quantOn:$('quantOn').checked, colors:+$('colors').value, quantMode:$('quantMode').value,
     place:$('placeMode').value, spread:+$('spread').value/100, bright:+$('bright').value/100, push:+$('push').value/100, tint:+$('tint').value/100, detail:+$('detail').value/100,
     gap:+$('gap').value, keepLum:$('keepLum').checked, cropColor:$('cropColor').checked, pixelOnly:$('pixelOnly').checked,
@@ -766,6 +778,7 @@ function syncRows(){
   $('bmRow').style.display=$('bmOn').checked?'block':'none';
   const mOn=$('multiOn').checked;
   $('multiOpts').style.display=mOn?'block':'none';
+  const eM=$('layoutMode').value==='edge'; $('edgeOpts').style.display=eM?'block':'none'; $('flatOpts').style.display=eM?'none':'block';
   $('cellRow').style.display=mOn?'none':'flex';
   $('cellLabel').textContent=mOn?'모자이크 한 칸 크기 → 3-1 여러 크기 칸 사용 중':'모자이크 한 칸 크기';
   $('bmInkRow').style.display=$('bmColor').value==='mono'?'flex':'none';
@@ -855,7 +868,7 @@ function buildLayout(S,cols,rows){
   const plain=()=>{ const bx=new Int32Array(n0), by=new Int32Array(n0), bk=new Int32Array(n0).fill(1), owner=new Int32Array(n0);
     for(let i=0;i<n0;i++){ bx[i]=i%cols; by[i]=(i/cols)|0; owner[i]=i; } return {n:n0,bx,by,bk,owner,counts:null}; };
   if(!S.multi) return plain();
-  const key=JSON.stringify([cols,rows,S.multi,state.seed,state.layoutSeed||0,state.protect||[],S.protMargin,S.detailFit,state.crop,state.main.width,state.main.height]);
+  const key=JSON.stringify([cols,rows,S.multi,state.seed,state.layoutSeed||0,state.protect||[],S.protMargin,S.detailFit,S.layoutMode,S.edgeBand,S.clusterSize,state.crop,state.main.width,state.main.height]);
   if(state.layout&&state.layout.key===key) return state.layout;
   const r=rng((state.seed*2654435761+(state.layoutSeed||0)+7)>>>0);
   const E=protectEllipses(S,cols,rows);
@@ -865,7 +878,22 @@ function buildLayout(S,cols,rows){
     for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){ const d=Math.hypot((x+.5-e.x)/e.rx,(y+.5-e.y)/e.ry), dist=(d-1)*Math.min(e.rx,e.ry), i=y*cols+x; if(dist<pd[i]) pd[i]=dist; }
   }
   // detail map: per base-cell luminance + summed-area tables, so a k×k block's brightness spread is O(1)
-  const DF=S.detailFit||0, W1=cols+1;
+  const EDGE=S.layoutMode==='edge', DF=EDGE?0:(S.detailFit||0), W1=cols+1;
+  // edge mode: distance (in base cells) from each cell to the nearest strong outline
+  let ed=null;
+  if(EDGE){
+    const c=sampleGrid(state.main,cols,rows), l=new Float32Array(n0);
+    for(let i=0;i<n0;i++) l[i]=0.299*c[i*3]+0.587*c[i*3+1]+0.114*c[i*3+2];
+    const g=new Float32Array(n0), at=(x,y)=>l[Math.min(rows-1,Math.max(0,y))*cols+Math.min(cols-1,Math.max(0,x))];
+    for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) g[y*cols+x]=Math.hypot(at(x+1,y)-at(x-1,y),at(x,y+1)-at(x,y-1));
+    const srt=Float32Array.from(g).sort(), T=Math.max(40,srt[Math.floor(n0*0.85)]);
+    ed=new Float32Array(n0); for(let i=0;i<n0;i++) ed[i]=g[i]>=T?0:1e9;
+    const D=1.414;
+    for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){ const i=y*cols+x; let v=ed[i];
+      if(x>0) v=Math.min(v,ed[i-1]+1); if(y>0){ v=Math.min(v,ed[i-cols]+1); if(x>0) v=Math.min(v,ed[i-cols-1]+D); if(x<cols-1) v=Math.min(v,ed[i-cols+1]+D); } ed[i]=v; }
+    for(let y=rows-1;y>=0;y--) for(let x=cols-1;x>=0;x--){ const i=y*cols+x; let v=ed[i];
+      if(x<cols-1) v=Math.min(v,ed[i+1]+1); if(y<rows-1){ v=Math.min(v,ed[i+cols]+1); if(x<cols-1) v=Math.min(v,ed[i+cols+1]+D); if(x>0) v=Math.min(v,ed[i+cols-1]+D); } ed[i]=v; }
+  }
   let blockStd=null;
   if(DF>0){
     const c=sampleGrid(state.main,cols,rows), sa=new Float64Array(W1*(rows+1)), sq=new Float64Array(W1*(rows+1));
@@ -891,7 +919,9 @@ function buildLayout(S,cols,rows){
     const cum=new Float64Array(pw*ph); let acc=0;
     // bigger blocks must be flatter; above the limit they are never placed, below it flatter spots are favoured
     const lim=DF>0?(4+70*(1-DF))*(1+0.15*Math.log2(k)):Infinity, sharp=1+6*DF;
+    const band=(S.edgeBand||6)+k/2, bandAt=(x,y)=>ed[(y+h)*cols+x+h];
     for(let y=0;y<ph;y++) for(let x=0;x<pw;x++){ let w=pow?Math.pow(noise[(y+h)*cols+x+h],pow):1;
+      if(ed){ const d=bandAt(x,y); w=d>band?0:w*(1.2-d/band); }
       if(blockStd){ const sd=blockStd(x,y,k); w=sd>=lim?0:w*Math.pow(1-sd/lim,sharp); }
       acc+=w; cum[y*pw+x]=acc; }
     if(acc<=0) continue;
@@ -900,7 +930,17 @@ function buildLayout(S,cols,rows){
     for(let t=0;t<target*40+200 && placed<target;t++){
       const v=r()*acc; let lo=0, hi=cum.length-1; while(lo<hi){ const mid=(lo+hi)>>1; if(cum[mid]<v) lo=mid+1; else hi=mid; }
       const x=lo%pw, y=(lo/pw)|0;
-      if(fits(x,y)){ put(x,y,k); placed++; }
+      if(!fits(x,y)) continue;
+      put(x,y,k); placed++;
+      if(!ed) continue;
+      // grow a staircase clump of same-size blocks next to the seed, staying near the outline
+      const cl=[[x,y]], want=Math.max(1,S.clusterSize|0);
+      for(let a=0;a<want*12 && cl.length<want && placed<target;a++){
+        const [px,py]=cl[Math.floor(r()*cl.length)], dir=Math.floor(r()*4), j=Math.round((r()-0.5)*k);
+        const nx=px+(dir===0?k:dir===1?-k:j), ny=py+(dir===2?k:dir===3?-k:j);
+        if(nx<0||ny<0||nx>=pw||ny>=ph||bandAt(nx,ny)>band*1.5||!fits(nx,ny)) continue;
+        put(nx,ny,k); placed++; cl.push([nx,ny]);
+      }
     }
   }
   for(let i=0;i<n0;i++) if(owner[i]<0) put(i%cols,(i/cols)|0,1);
@@ -1471,7 +1511,7 @@ $('exportPng').onclick=async()=>{
   finally{ status(''); btn.disabled=false; }
 };
 
-['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumFade','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin','detailFit'].forEach(id=>{
+['outW','outUnit','dpi','cell','cellUnit','quantOn','colors','quantMode','placeMode','spread','bright','push','tint','detail','gap','pixelOnly','keepLum','cropColor','boardBg','adjMethod','opacity','lumAdj','tileContrast','lumFade','bmOn','bmMethod','bmDot','bmColor','bmInk','bmPaper','multiOn','protMargin','detailFit','layoutMode','edgeBand','clusterSize'].forEach(id=>{
   $(id).addEventListener('input',()=>{
     syncRows();
     syncNums();
